@@ -4,6 +4,8 @@ import '../categories.dart';
 import '../data.dart';
 import '../format.dart';
 import '../logic.dart';
+import '../theme.dart';
+import 'charts.dart';
 import 'expense_form.dart';
 import 'group_settings.dart';
 import 'payment.dart';
@@ -31,45 +33,43 @@ class GroupScreen extends StatelessWidget {
           stream: Repo.groupExpenses(groupId),
           builder: (context, es) {
             final expenses = es.data ?? const <Expense>[];
-            return DefaultTabController(
-              length: 2,
-              child: Scaffold(
-                appBar: AppBar(
-                  title: Text(g.name),
-                  actions: [
-                    IconButton(
-                      tooltip: 'Miembros e invitaciones',
-                      icon: const Icon(Icons.settings),
-                      onPressed: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                              builder: (_) => GroupSettingsScreen(groupId))),
-                    ),
-                  ],
-                  bottom: TabBar(tabs: [
-                    Tab(text: g.personal ? 'Movimientos' : 'Gastos'),
-                    Tab(text: g.personal ? 'Resumen' : 'Saldos'),
-                  ]),
-                ),
-                floatingActionButton: FloatingActionButton.extended(
-                  onPressed: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                          builder: (_) => ExpenseFormScreen(group: g))),
-                  icon: const Icon(Icons.add),
-                  label: Text(g.personal ? 'Movimiento' : 'Gasto'),
-                ),
-                body: es.hasError
-                    ? Center(child: Text('Error: ${es.error}'))
-                    : !es.hasData
-                        ? const Center(child: CircularProgressIndicator())
-                        : TabBarView(children: [
-                            _ExpenseList(g, expenses),
-                            g.personal
-                                ? _PersonalSummary(expenses)
-                                : _Balances(g, expenses),
-                          ]),
+            return Scaffold(
+              floatingActionButton: FloatingActionButton.extended(
+                onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                        builder: (_) => ExpenseFormScreen(group: g))),
+                icon: const Icon(Icons.post_add),
+                label: Text(g.personal ? 'Añadir movimiento' : 'Añadir gasto'),
               ),
+              body: CustomScrollView(slivers: [
+                _Header(g),
+                SliverToBoxAdapter(child: _Summary(g, expenses, loading: !es.hasData)),
+                SliverToBoxAdapter(child: _Actions(g, expenses)),
+                if (es.hasError)
+                  SliverFillRemaining(
+                      child: Center(child: Text('Error: ${es.error}')))
+                else if (!es.hasData)
+                  const SliverFillRemaining(
+                      child: Center(child: CircularProgressIndicator()))
+                else if (expenses.isEmpty)
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(32),
+                        child: Text(
+                            g.personal
+                                ? 'Sin movimientos todavía.\nToca "Añadir movimiento".'
+                                : 'Sin gastos todavía.\nToca "Añadir gasto".',
+                            textAlign: TextAlign.center),
+                      ),
+                    ),
+                  )
+                else
+                  _ExpenseSliver(g, expenses),
+                const SliverToBoxAdapter(child: SizedBox(height: 96)),
+              ]),
             );
           },
         );
@@ -78,38 +78,215 @@ class GroupScreen extends StatelessWidget {
   }
 }
 
-class _ExpenseList extends StatelessWidget {
+/// Encabezado con color del tema y nombre grande del grupo.
+class _Header extends StatelessWidget {
   final Group g;
-  final List<Expense> expenses;
-  const _ExpenseList(this.g, this.expenses);
+  const _Header(this.g);
 
   @override
   Widget build(BuildContext context) {
-    if (expenses.isEmpty) {
-      return const Center(
-          child: Padding(
-        padding: EdgeInsets.all(32),
-        child: Text('Sin gastos todavía.\nToca "+ Gasto" para agregar uno.',
-            textAlign: TextAlign.center),
-      ));
+    final scheme = Theme.of(context).colorScheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final top = dark ? scheme.primaryContainer : scheme.primary;
+    final bottom = Color.lerp(top, Colors.black, dark ? 0.35 : 0.25)!;
+    final fg = dark ? scheme.onPrimaryContainer : scheme.onPrimary;
+    return SliverAppBar(
+      pinned: true,
+      expandedHeight: 170,
+      backgroundColor: top,
+      foregroundColor: fg,
+      actions: [
+        IconButton(
+          tooltip: 'Configuración del grupo',
+          icon: const Icon(Icons.settings),
+          onPressed: () => Navigator.push(context,
+              MaterialPageRoute(builder: (_) => GroupSettingsScreen(g.id))),
+        ),
+      ],
+      flexibleSpace: FlexibleSpaceBar(
+        titlePadding: const EdgeInsetsDirectional.only(start: 20, bottom: 16, end: 56),
+        title: Text(g.name,
+            style: TextStyle(color: fg, fontWeight: FontWeight.w700)),
+        background: Container(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [top, bottom],
+            ),
+          ),
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: Padding(
+              padding: const EdgeInsets.only(right: 16, top: 24),
+              child: Icon(
+                g.personal ? Icons.lock_outline : Icons.favorite,
+                size: 120,
+                color: fg.withValues(alpha: 0.12),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Resumen grande: quién le debe a quién (o gastos del mes si es personal).
+class _Summary extends StatelessWidget {
+  final Group g;
+  final List<Expense> expenses;
+  final bool loading;
+  const _Summary(this.g, this.expenses, {required this.loading});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final big = theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600);
+    if (loading) return const SizedBox(height: 24);
+    Widget content;
+    if (g.personal) {
+      final now = DateTime.now();
+      final month = expenses.where((e) => e.date.year == now.year && e.date.month == now.month);
+      final spent = month.where((e) => e.isExpense).fold(0, (a, e) => a + e.amount);
+      final inc = month.where((e) => e.isIncome).fold(0, (a, e) => a + e.amount);
+      content = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text.rich(TextSpan(style: big, children: [
+          const TextSpan(text: 'Gastaste '),
+          TextSpan(text: money(spent), style: TextStyle(color: negativeColor(context))),
+          const TextSpan(text: ' este mes'),
+        ])),
+        if (inc > 0)
+          Text('Ingresos ${money(inc)} · ${inc - spent >= 0 ? 'ahorro' : 'déficit'} ${money((inc - spent).abs())}',
+              style: theme.textTheme.bodyMedium),
+      ]);
+    } else {
+      final net = netBalances(expenses.map((e) => e.raw));
+      final debts = simplifyDebts(net);
+      final mine = debts.where((d) => d.from == me.uid || d.to == me.uid).toList();
+      if (debts.isEmpty) {
+        content = Text('Están a mano ✨', style: big);
+      } else if (mine.isEmpty) {
+        content = Text('Tú estás al día', style: big);
+      } else {
+        content = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          for (final d in mine)
+            Text.rich(TextSpan(style: big, children: [
+              if (d.to == me.uid) ...[
+                TextSpan(text: '${g.nameOf(d.from)} te debe '),
+                TextSpan(text: money(d.amount), style: TextStyle(color: positiveColor(context))),
+              ] else ...[
+                TextSpan(text: 'Le debes a ${g.nameOf(d.to)} '),
+                TextSpan(text: money(d.amount), style: TextStyle(color: negativeColor(context))),
+              ],
+            ])),
+        ]);
+      }
     }
+    return Padding(padding: const EdgeInsets.fromLTRB(20, 20, 20, 8), child: content);
+  }
+}
+
+/// Botones tipo píldora: Saldar, Gráficos, Saldos / Resumen.
+class _Actions extends StatelessWidget {
+  final Group g;
+  final List<Expense> expenses;
+  const _Actions(this.g, this.expenses);
+
+  @override
+  Widget build(BuildContext context) {
+    Widget pill(IconData icon, String label, VoidCallback onTap) => Padding(
+          padding: const EdgeInsets.only(right: 8),
+          child: OutlinedButton.icon(
+            onPressed: onTap,
+            icon: Icon(icon, size: 18),
+            label: Text(label),
+            style: OutlinedButton.styleFrom(
+              shape: const StadiumBorder(),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            ),
+          ),
+        );
+    void push(Widget w) =>
+        Navigator.push(context, MaterialPageRoute(builder: (_) => w));
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
+      child: Row(children: [
+        if (!g.personal)
+          pill(Icons.handshake_outlined, 'Saldar', () {
+            final debts = simplifyDebts(netBalances(expenses.map((e) => e.raw)));
+            final mine = debts.where((d) => d.from == me.uid || d.to == me.uid);
+            final d = mine.isNotEmpty ? mine.first : (debts.isNotEmpty ? debts.first : null);
+            showPaymentDialog(context, g, from: d?.from, to: d?.to, amount: d?.amount);
+          }),
+        pill(Icons.pie_chart_outline, 'Gráficos',
+            () => push(ChartsScreen(groups: [g], initialScope: g.id))),
+        if (g.personal)
+          pill(Icons.savings_outlined, 'Resumen',
+              () => push(_Page('Resumen', _PersonalSummary(expenses))))
+        else
+          pill(Icons.balance, 'Saldos',
+              () => push(_Page('Saldos', _BalancesLive(g.id)))),
+      ]),
+    );
+  }
+}
+
+class _Page extends StatelessWidget {
+  final String title;
+  final Widget child;
+  const _Page(this.title, this.child);
+  @override
+  Widget build(BuildContext context) =>
+      Scaffold(appBar: AppBar(title: Text(title)), body: child);
+}
+
+/// Saldos que se actualizan en vivo (para la página aparte).
+class _BalancesLive extends StatelessWidget {
+  final String gid;
+  const _BalancesLive(this.gid);
+  @override
+  Widget build(BuildContext context) => StreamBuilder<Group>(
+        stream: Repo.group(gid),
+        builder: (context, gs) => StreamBuilder<List<Expense>>(
+          stream: Repo.groupExpenses(gid),
+          builder: (context, es) => gs.data == null || es.data == null
+              ? const Center(child: CircularProgressIndicator())
+              : _Balances(gs.data!, es.data!),
+        ),
+      );
+}
+
+class _ExpenseSliver extends StatelessWidget {
+  final Group g;
+  final List<Expense> expenses;
+  const _ExpenseSliver(this.g, this.expenses);
+
+  @override
+  Widget build(BuildContext context) {
     final items = <Widget>[];
     String? lastMonth;
     for (final e in expenses) {
       final m = monthTitle(e.date);
       if (m != lastMonth) {
         items.add(Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-          child: Text(m, style: Theme.of(context).textTheme.titleSmall),
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 6),
+          child: Text(m,
+              style: Theme.of(context)
+                  .textTheme
+                  .titleSmall
+                  ?.copyWith(fontWeight: FontWeight.w700)),
         ));
         lastMonth = m;
       }
       items.add(_ExpenseTile(g, e));
     }
-    items.add(const SizedBox(height: 96));
-    return ListView(children: items);
+    return SliverList(delegate: SliverChildListDelegate(items));
   }
 }
+
+const _months = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 
 class _ExpenseTile extends StatelessWidget {
   final Group g;
@@ -118,61 +295,100 @@ class _ExpenseTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (e.type == 'payment') {
-      final to = e.splits.keys.first;
-      return ListTile(
-        leading: const CircleAvatar(child: Icon(Icons.payments, size: 20)),
-        title: Text('${g.nameOf(e.paidBy)} le pagó a ${g.nameOf(to)}'),
-        subtitle: Text(shortDate(e.date)),
-        trailing: Text(money(e.amount),
-            style: const TextStyle(fontWeight: FontWeight.w600)),
-        onTap: () => showPaymentDetail(context, g, e),
-      );
-    }
-    final cat = categoryById(e.category, g.customCategories);
-    if (g.personal) {
-      return ListTile(
-        leading: CircleAvatar(child: Icon(cat.icon, size: 20)),
-        title: Text(e.description),
-        subtitle: Text('${cat.name} · ${shortDate(e.date)}'),
-        trailing: Text('${e.isIncome ? '+' : '-'}${money(e.amount)}',
-            style: TextStyle(
-                fontWeight: FontWeight.w600,
-                color: e.isIncome ? Colors.green.shade700 : null)),
-        onTap: () => Navigator.push(
-            context,
-            MaterialPageRoute(
-                builder: (_) => ExpenseFormScreen(group: g, expense: e))),
-      );
-    }
-    final myShare = e.splits[me.uid] ?? 0;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final cat = e.isPayment ? paymentCategory : categoryById(e.category, g.customCategories);
     final iPaid = e.paidBy == me.uid;
-    final myEffect = (iPaid ? e.amount : 0) - myShare;
-    final scheme = Theme.of(context).colorScheme;
-    String note;
+
+    String title = e.description;
+    String subtitle;
+    String? label;
+    String? value;
     Color? color;
-    if (e.isPersonal) {
-      note = 'personal';
-    } else if (myEffect > 0) {
-      note = 'te deben ${money(myEffect)}';
-      color = Colors.green.shade700;
-    } else if (myEffect < 0) {
-      note = 'debes ${money(-myEffect)}';
-      color = scheme.error;
+
+    if (e.isPayment) {
+      final to = e.splits.keys.first;
+      title = '${g.nameOf(e.paidBy)} le pagó a ${g.nameOf(to)}';
+      subtitle = 'Pago';
+      value = money(e.amount);
+    } else if (g.personal) {
+      subtitle = cat.name;
+      label = e.isIncome ? 'ingreso' : 'gasto';
+      value = '${e.isIncome ? '+' : '-'}${money(e.amount)}';
+      color = e.isIncome ? positiveColor(context) : null;
     } else {
-      note = 'no participas';
+      subtitle = iPaid
+          ? 'Pagaste ${money(e.amount)}'
+          : '${g.nameOf(e.paidBy)} pagó ${money(e.amount)}';
+      final myShare = e.splits[me.uid] ?? 0;
+      final effect = (iPaid ? e.amount : 0) - myShare;
+      if (e.isPersonal) {
+        label = iPaid ? 'tuyo' : 'de ${g.nameOf(e.paidBy)}';
+      } else if (effect > 0) {
+        label = 'te deben';
+        value = money(effect);
+        color = positiveColor(context);
+      } else if (effect < 0) {
+        label = 'debes';
+        value = money(-effect);
+        color = negativeColor(context);
+      } else {
+        label = 'no participas';
+      }
     }
-    return ListTile(
-      leading: CircleAvatar(child: Icon(cat.icon, size: 20)),
-      title: Text(e.description),
-      subtitle: Text(
-          '${g.nameOf(e.paidBy)} pagó ${money(e.amount)} · ${shortDate(e.date)}'),
-      trailing: Text(note,
-          style: TextStyle(color: color, fontWeight: FontWeight.w600)),
-      onTap: () => Navigator.push(
-          context,
-          MaterialPageRoute(
-              builder: (_) => ExpenseFormScreen(group: g, expense: e))),
+
+    return InkWell(
+      onTap: () => e.isPayment
+          ? showPaymentDetail(context, g, e)
+          : Navigator.push(context,
+              MaterialPageRoute(builder: (_) => ExpenseFormScreen(group: g, expense: e))),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+        child: Row(children: [
+          SizedBox(
+            width: 34,
+            child: Column(children: [
+              Text(_months[e.date.month - 1], style: theme.textTheme.labelSmall),
+              Text('${e.date.day}', style: theme.textTheme.titleMedium),
+            ]),
+          ),
+          const SizedBox(width: 10),
+          Container(
+            width: 46,
+            height: 46,
+            decoration: BoxDecoration(
+              color: e.isPayment ? scheme.tertiaryContainer : scheme.primaryContainer,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(cat.icon,
+                color: e.isPayment ? scheme.onTertiaryContainer : scheme.onPrimaryContainer),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyLarge?.copyWith(fontWeight: FontWeight.w500)),
+              Text(subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
+            ]),
+          ),
+          const SizedBox(width: 8),
+          Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            if (label != null)
+              Text(label,
+                  style: theme.textTheme.labelSmall
+                      ?.copyWith(color: color ?? scheme.onSurfaceVariant)),
+            if (value != null)
+              Text(value,
+                  style: theme.textTheme.bodyLarge
+                      ?.copyWith(color: color, fontWeight: FontWeight.w600)),
+          ]),
+        ]),
+      ),
     );
   }
 }
@@ -237,9 +453,9 @@ class _Balances extends StatelessWidget {
                     : '-${money(-net[u]!)}'),
             style: TextStyle(
                 color: (net[u] ?? 0) > 0
-                    ? Colors.green.shade700
+                    ? positiveColor(context)
                     : (net[u] ?? 0) < 0
-                        ? theme.colorScheme.error
+                        ? negativeColor(context)
                         : null,
                 fontWeight: FontWeight.bold),
           ),
@@ -283,13 +499,13 @@ class _PersonalSummary extends StatelessWidget {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(monthTitle(k), style: theme.textTheme.titleMedium),
               const SizedBox(height: 8),
-              _row('Ingresos', months[k]!.$1, Colors.green.shade700),
+              _row('Ingresos', months[k]!.$1, const Color(0xFF0E8A63)),
               _row('Gastos', -months[k]!.$2, null),
               const Divider(),
               _row(months[k]!.$1 - months[k]!.$2 >= 0 ? 'Ahorro' : 'Déficit',
                   months[k]!.$1 - months[k]!.$2,
                   months[k]!.$1 - months[k]!.$2 >= 0
-                      ? Colors.green.shade700
+                      ? const Color(0xFF0E8A63)
                       : theme.colorScheme.error,
                   bold: true),
             ]),

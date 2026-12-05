@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'data.dart';
 import 'screens/home.dart';
 import 'screens/login.dart';
+import 'theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -21,7 +22,14 @@ class GastosApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final seed = Colors.teal;
+    return ValueListenableBuilder<ThemePrefs>(
+      valueListenable: themeController,
+      builder: (context, prefs, _) => _app(prefs),
+    );
+  }
+
+  Widget _app(ThemePrefs prefs) {
+    final seed = paletteById(prefs.palette).seed;
     return MaterialApp(
       title: 'Gastos',
       debugShowCheckedModeBanner: false,
@@ -31,11 +39,9 @@ class GastosApp extends StatelessWidget {
         GlobalMaterialLocalizations.delegate,
         GlobalWidgetsLocalizations.delegate,
       ],
-      theme: ThemeData(colorSchemeSeed: seed, useMaterial3: true),
-      darkTheme: ThemeData(
-          colorSchemeSeed: seed,
-          useMaterial3: true,
-          brightness: Brightness.dark),
+      themeMode: prefs.mode,
+      theme: buildTheme(seed, Brightness.light),
+      darkTheme: buildTheme(seed, Brightness.dark),
       home: const AuthGate(),
     );
   }

@@ -26,7 +26,8 @@ class _Item {
 
 class ChartsScreen extends StatefulWidget {
   final List<Group> groups;
-  const ChartsScreen({super.key, required this.groups});
+  final String? initialScope;
+  const ChartsScreen({super.key, required this.groups, this.initialScope});
   @override
   State<ChartsScreen> createState() => _ChartsScreenState();
 }
@@ -42,6 +43,7 @@ class _ChartsScreenState extends State<ChartsScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.initialScope != null) _scope = widget.initialScope!;
     _load();
   }
 
