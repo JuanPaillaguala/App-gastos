@@ -3,11 +3,11 @@ import 'package:app/excel_format.dart';
 import 'package:excel/excel.dart' as xl;
 import 'package:flutter_test/flutter_test.dart';
 
-const shared = SheetSpec('Casa', false,
-    [Person('j', 'Juan', 'juan@x.com'), Person('a', 'Andrea', 'andrea@x.com')],
+final shared = SheetSpec('Casa', false,
+    const [Person('j', 'Juan', 'juan@x.com'), Person('a', 'Andrea', 'andrea@x.com')],
     categories, 'j');
-const personal = SheetSpec('Mis finanzas', true,
-    [Person('j', 'Juan', 'juan@x.com')], [...categories, ...incomeCategories], 'j');
+final personal = SheetSpec('Mis finanzas', true,
+    const [Person('j', 'Juan', 'juan@x.com')], [...categories, ...incomeCategories], 'j');
 
 List<int> book(List<List<Object?>> rows) {
   final b = xl.Excel.createExcel();
@@ -34,14 +34,14 @@ void main() {
     expect(rows[0].splits, {'j': 15000, 'a': 15000});
     expect(rows[1].paidBy, 'a');
     expect(rows[1].splits, {'j': 150000, 'a': 350000});
-    expect(rows[1].category, 'casa');
+    expect(rows[1].category, 'arriendo');
     expect(rows[2].splits, {'j': 20000});
     expect(rows[3].type, 'payment');
     expect(rows[3].splits, {'j': 15000});
     final p = parseWorkbook(buildTemplate(personal), personal);
     expect(p.every((r) => r.ok), isTrue);
     expect(p[0].type, 'income');
-    expect(p[2].category, 'suscripciones');
+    expect(p[2].category, 'streaming');
   });
 
   test('errores y formatos de texto', () {
@@ -72,7 +72,7 @@ void main() {
       {
         'date': DateTime(2026, 11, 3),
         'description': 'Luz',
-        'category': 'cuentas',
+        'category': 'luz',
         'amount': 40000,
         'type': 'expense',
         'paidBy': 'a',
@@ -83,5 +83,6 @@ void main() {
     expect(rows.single.ok, isTrue);
     expect(rows.single.splits, {'j': 20000, 'a': 20000});
     expect(rows.single.date, DateTime(2026, 11, 3));
+    expect(rows.single.category, 'luz');
   });
 }

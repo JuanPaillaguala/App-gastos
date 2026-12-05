@@ -5,6 +5,7 @@ import '../data.dart';
 import '../format.dart';
 import '../logic.dart';
 import '../theme.dart';
+import 'budget.dart';
 import 'charts.dart';
 import 'expense_form.dart';
 import 'group_settings.dart';
@@ -220,10 +221,11 @@ class _Actions extends StatelessWidget {
             final d = mine.isNotEmpty ? mine.first : (debts.isNotEmpty ? debts.first : null);
             showPaymentDialog(context, g, from: d?.from, to: d?.to, amount: d?.amount);
           }),
+        pill(Icons.savings_outlined, 'Presupuesto', () => push(BudgetScreen(g.id))),
         pill(Icons.pie_chart_outline, 'Gráficos',
             () => push(ChartsScreen(groups: [g], initialScope: g.id))),
         if (g.personal)
-          pill(Icons.savings_outlined, 'Resumen',
+          pill(Icons.account_balance_wallet_outlined, 'Resumen',
               () => push(_Page('Resumen', _PersonalSummary(expenses))))
         else
           pill(Icons.balance, 'Saldos',

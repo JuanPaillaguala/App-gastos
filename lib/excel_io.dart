@@ -20,8 +20,7 @@ SheetSpec specFor(Group g) => SheetSpec(
           Person(u, g.nameOf(u, youAsTu: false), g.info[u]?.email ?? ''),
       ],
       [
-        ...categories,
-        ...g.customCategories,
+        ...allExpenseCategories(g.customCategories),
         if (g.personal) ...incomeCategories,
       ],
       me.uid,

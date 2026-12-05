@@ -67,7 +67,7 @@ class _LoginScreenState extends State<LoginScreen> {
               Icon(Icons.account_balance_wallet,
                   size: 96, color: theme.colorScheme.primary),
               const SizedBox(height: 16),
-              Text('Gastos',
+              Text('App Gastos',
                   textAlign: TextAlign.center,
                   style: theme.textTheme.headlineLarge),
               const SizedBox(height: 8),

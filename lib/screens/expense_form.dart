@@ -6,7 +6,7 @@ import '../categories.dart';
 import '../data.dart';
 import '../format.dart';
 import '../logic.dart';
-import 'categories_screen.dart';
+import 'category_picker.dart';
 
 enum SplitMode { equal, percent, exact }
 
@@ -38,7 +38,10 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
 
   List<Category> get _cats => _income
       ? incomeCategories
-      : [...categories, ...g.customCategories, ..._extraCats];
+      : allExpenseCategories([...g.customCategories, ..._extraCats]);
+
+  Category get _selectedCat =>
+      categoryById(_category, [...g.customCategories, ..._extraCats]);
 
   @override
   void initState() {
@@ -266,43 +269,30 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
           ),
           const SizedBox(width: 8),
           Expanded(
-            child: DropdownButtonFormField<String>(
-              key: ValueKey('cat-$_income-${_extraCats.length}'),
-              initialValue: _cats.any((c) => c.id == _category) ? _category : _cats.last.id,
-              isExpanded: true,
-              decoration: const InputDecoration(
-                  labelText: 'Categoría', border: OutlineInputBorder(), isDense: true),
-              items: [
-                for (final c in _cats)
-                  DropdownMenuItem(
-                      value: c.id,
-                      child: Row(children: [
-                        Icon(c.icon, size: 18),
-                        const SizedBox(width: 8),
-                        Flexible(child: Text(c.name, overflow: TextOverflow.ellipsis)),
-                      ])),
-                if (!_income)
-                  const DropdownMenuItem(
-                      value: '__new__',
-                      child: Row(children: [
-                        Icon(Icons.add, size: 18),
-                        SizedBox(width: 8),
-                        Text('Nueva categoría...'),
-                      ])),
-              ],
-              onChanged: (v) async {
-                if (v == '__new__') {
-                  final c = await showNewCategoryDialog(context, g);
-                  setState(() {
-                    if (c != null) {
-                      _extraCats.add(c);
-                      _category = c.id;
-                    }
-                  });
-                } else {
-                  setState(() => _category = v!);
-                }
+            child: OutlinedButton(
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+                alignment: Alignment.centerLeft,
+              ),
+              onPressed: () async {
+                final c = await showCategoryPicker(context, g,
+                    income: _income, extra: _extraCats);
+                if (c == null) return;
+                setState(() {
+                  if (c.custom && !g.customCategories.any((x) => x.id == c.id)) {
+                    _extraCats.add(c);
+                  }
+                  _category = c.id;
+                });
               },
+              child: Row(children: [
+                Icon(_selectedCat.icon, size: 18),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(fullName(_selectedCat, [...g.customCategories, ..._extraCats]),
+                      overflow: TextOverflow.ellipsis, maxLines: 1),
+                ),
+              ]),
             ),
           ),
         ]),

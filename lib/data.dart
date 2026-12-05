@@ -27,6 +27,9 @@ class Group {
   final bool personal;
   final List<Category> customCategories;
 
+  /// Presupuesto mensual por familia de categorías (id familia -> monto).
+  final Map<String, int> budgets;
+
   Group.fromDoc(DocumentSnapshot<Map<String, dynamic>> d)
       : id = d.id,
         name = d.data()?['name'] ?? '',
@@ -35,6 +38,8 @@ class Group {
         createdBy = d.data()?['createdBy'] ?? '',
         currency = d.data()?['currency'] ?? 'CLP',
         personal = d.data()?['personal'] == true,
+        budgets = Map<String, dynamic>.from(d.data()?['budgets'] ?? const {})
+            .map((k, v) => MapEntry(k, (v as num).toInt())),
         customCategories = [
           for (final m in List.from(d.data()?['customCategories'] ?? const []))
             customCategory(Map<String, dynamic>.from(m as Map)),
@@ -155,11 +160,12 @@ class Repo {
     return ref.id;
   }
 
-  static String addCategory(String gid, String name, String icon) {
+  static String addCategory(String gid, String name, String icon,
+      {String? parent}) {
     final id = 'c_${DateTime.now().millisecondsSinceEpoch}';
     groups.doc(gid).update({
       'customCategories': FieldValue.arrayUnion([
-        {'id': id, 'name': name, 'icon': icon}
+        {'id': id, 'name': name, 'icon': icon, if (parent != null) 'parent': parent}
       ]),
     });
     return id;
@@ -168,7 +174,7 @@ class Repo {
   static void removeCategory(String gid, Category c) {
     groups.doc(gid).update({
       'customCategories': FieldValue.arrayRemove([
-        {'id': c.id, 'name': c.name, 'icon': c.iconKey}
+        {'id': c.id, 'name': c.name, 'icon': c.iconKey, if (c.parent != null) 'parent': c.parent}
       ]),
     });
   }
@@ -190,6 +196,12 @@ class Repo {
   static void removeInvite(String gid, String email) =>
       groups.doc(gid).update({
         'invites': FieldValue.arrayRemove([email]),
+      });
+
+  static void setBudget(String gid, String familyId, int? amount) =>
+      groups.doc(gid).update({
+        'budgets.$familyId':
+            amount == null || amount <= 0 ? FieldValue.delete() : amount,
       });
 
   static void renameGroup(String gid, String name) =>
@@ -256,6 +268,29 @@ class Repo {
       }
       await batch.commit();
     }
+  }
+
+  /// Cambia la categoría de gastos ya importados (por su importKey).
+  /// Devuelve cuántos cambió.
+  static Future<int> recategorize(String gid, Map<String, String> byKey) async {
+    final s = await expenses(gid).get();
+    final changes = <DocumentReference, String>{};
+    for (final d in s.docs) {
+      final k = d.data()['importKey'];
+      if (k is String && byKey.containsKey(k) && d.data()['type'] == 'expense') {
+        final cat = byKey[k]!;
+        if (d.data()['category'] != cat) changes[d.reference] = cat;
+      }
+    }
+    final refs = changes.keys.toList();
+    for (var i = 0; i < refs.length; i += 400) {
+      final batch = _db.batch();
+      for (final r in refs.skip(i).take(400)) {
+        batch.update(r, {'category': changes[r]});
+      }
+      await batch.commit();
+    }
+    return refs.length;
   }
 
   static Future<List<Expense>> allExpenses(String gid) async {

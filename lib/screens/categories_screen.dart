@@ -7,6 +7,7 @@ import '../data.dart';
 Future<Category?> showNewCategoryDialog(BuildContext context, Group g) async {
   final name = TextEditingController();
   var icon = customIcons.keys.first;
+  String? parent; // null = familia propia
   final ok = await showDialog<bool>(
     context: context,
     builder: (ctx) => StatefulBuilder(
@@ -20,6 +21,21 @@ Future<Category?> showNewCategoryDialog(BuildContext context, Group g) async {
               autofocus: true,
               textCapitalization: TextCapitalization.sentences,
               decoration: const InputDecoration(labelText: 'Nombre'),
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String?>(
+              initialValue: parent,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Dentro de la familia'),
+              items: [
+                const DropdownMenuItem<String?>(
+                    value: null, child: Text('Ninguna (es una familia nueva)')),
+                for (final f in families)
+                  DropdownMenuItem<String?>(value: f.id, child: Text(f.name)),
+                for (final f in g.customCategories.where((c) => c.parent == null))
+                  DropdownMenuItem<String?>(value: f.id, child: Text(f.name)),
+              ],
+              onChanged: (v) => setState(() => parent = v),
             ),
             const SizedBox(height: 16),
             Wrap(spacing: 4, runSpacing: 4, children: [
@@ -50,8 +66,9 @@ Future<Category?> showNewCategoryDialog(BuildContext context, Group g) async {
   );
   final n = name.text.trim();
   if (ok != true || n.isEmpty) return null;
-  final id = Repo.addCategory(g.id, n, icon);
-  return Category(id, n, customIcons[icon]!, custom: true, iconKey: icon);
+  final id = Repo.addCategory(g.id, n, icon, parent: parent);
+  return Category(id, n, customIcons[icon]!,
+      parent: parent, custom: true, iconKey: icon);
 }
 
 /// Lista de categorías del grupo, con las propias editables.
@@ -90,6 +107,9 @@ class CategoriesScreen extends StatelessWidget {
               ListTile(
                 leading: Icon(c.icon),
                 title: Text(c.name),
+                subtitle: Text(c.parent == null
+                    ? 'Familia propia'
+                    : 'Dentro de ${familyOf(c, g.customCategories).name}'),
                 trailing: IconButton(
                   tooltip: 'Eliminar',
                   icon: const Icon(Icons.delete_outline),
@@ -119,7 +139,15 @@ class CategoriesScreen extends StatelessWidget {
               child: Text('Incluidas', style: theme.textTheme.titleSmall),
             ),
             for (final c in [...categories, if (g.personal) ...incomeCategories])
-              ListTile(dense: true, leading: Icon(c.icon), title: Text(c.name)),
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.only(left: c.parent == null ? 16 : 48, right: 16),
+                leading: Icon(c.icon),
+                title: Text(c.name,
+                    style: c.parent == null
+                        ? const TextStyle(fontWeight: FontWeight.w600)
+                        : null),
+              ),
             const SizedBox(height: 96),
           ]),
         );

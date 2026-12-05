@@ -126,14 +126,14 @@ List<int> buildTemplate(SheetSpec spec) {
   if (spec.personal) {
     _row(s, [today, 'Sueldo', 'Sueldo', 1500000, 'ingreso']);
     _row(s, [today, 'Supermercado', 'Supermercado', 45000, 'gasto']);
-    _row(s, [today, 'Netflix', 'Suscripciones', 9990, 'gasto']);
+    _row(s, [today, 'Netflix', 'Streaming (Netflix, Disney...)', 9990, 'gasto']);
   } else {
     final a = spec.people.first.name;
     final b = spec.people.length > 1 ? spec.people[1].name : a;
     final n = spec.people.length;
     _row(s, [today, 'Supermercado', 'Supermercado', 30000, 'gasto', a,
       for (var i = 0; i < n; i++) null]);
-    _row(s, [today, 'Arriendo', 'Casa', 500000, 'gasto', b,
+    _row(s, [today, 'Arriendo', 'Arriendo / Dividendo', 500000, 'gasto', b,
       for (var i = 0; i < n; i++) i == 0 ? '30%' : (i == 1 ? '70%' : null)]);
     _row(s, [today, 'Regalo cumpleaños', 'Regalos', 20000, 'gasto', a,
       for (var i = 0; i < n; i++) i == 0 ? 20000 : null]);
@@ -145,9 +145,9 @@ List<int> buildTemplate(SheetSpec spec) {
     _row(ins, [line]);
   }
   final cats = book['Categorías'];
-  _row(cats, ['Categorías válidas (escríbelas igual o solo el comienzo)']);
+  _row(cats, ['Familia', 'Categoría (escribe esta en la hoja Gastos)']);
   for (final c in spec.cats) {
-    _row(cats, [c.name]);
+    _row(cats, [familyOf(c, spec.cats).name, c.name]);
   }
   book.setDefaultSheet('Gastos');
   return book.encode()!;
@@ -195,7 +195,7 @@ List<int> buildExport(List<(SheetSpec, List<Map<String, dynamic>>)> data) {
       _row(s, [
         r['date'] as DateTime,
         r['description'] ?? '',
-        categoryById(r['category'] as String?, spec.cats).name,
+        fullName(categoryById(r['category'] as String?, spec.cats), spec.cats),
         (r['amount'] as num).toInt(),
         type == 'income' ? 'ingreso' : (type == 'payment' ? 'pago' : 'gasto'),
         if (!spec.personal)
@@ -280,13 +280,17 @@ String _norm(String s) => s
     .trim();
 
 Category? _findCategory(String name, List<Category> cats) {
-  final n = _norm(name);
+  // "Servicios de casa › Luz" o "Servicios de casa > Luz": vale la última parte.
+  final parts = name.split(RegExp(r'[›>]'));
+  final n = _norm(parts.last);
   if (n.isEmpty) return null;
   for (final c in cats) {
     if (_norm(c.name) == n || c.id == n) return c;
   }
   for (final c in cats) {
-    if (_norm(c.name).startsWith(n) || n.startsWith(_norm(c.name).split(' ').first)) {
+    final first = _norm(c.name).split(' ').first;
+    if ((n.length >= 3 && _norm(c.name).startsWith(n)) ||
+        (first.length >= 4 && n.startsWith(first))) {
       return c;
     }
   }
@@ -391,7 +395,7 @@ List<ParsedRow> parseWorkbook(List<int> bytes, SheetSpec spec) {
     if (cat == null) {
       cat = type == 'income'
           ? incomeCategories.last
-          : categories.last;
+          : categoryById('otros');
       if (catText.isNotEmpty) warning = 'Categoría "$catText" no existe: queda "${cat.name}"';
     }
 

@@ -31,7 +31,7 @@ class GastosApp extends StatelessWidget {
   Widget _app(ThemePrefs prefs) {
     final seed = paletteById(prefs.palette).seed;
     return MaterialApp(
-      title: 'Gastos',
+      title: 'App Gastos',
       debugShowCheckedModeBanner: false,
       locale: const Locale('es', 'CL'),
       supportedLocales: const [Locale('es', 'CL'), Locale('es')],

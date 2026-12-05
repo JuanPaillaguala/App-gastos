@@ -217,41 +217,54 @@ List<Converted> convertRow(
   return out;
 }
 
-/// Traduce la categoría de Splitwise (inglés o español) a las nuestras.
+/// Traduce la categoría de Splitwise (inglés o español) a las nuestras,
+/// llegando a la subcategoría cuando se puede.
 String mapCategory(String sw) {
-  final c = sw.toLowerCase();
-  bool has(List<String> ws) => ws.any(c.contains);
-  if (has(['grocer', 'alimento', 'comestible', 'supermerc', 'víveres', 'viveres'])) {
-    return 'supermercado';
+  final c = sw.toLowerCase().trim();
+  const rules = <(List<String>, String)>[
+    (['electricidad', 'electricity'], 'luz'),
+    (['agua', 'water'], 'agua'),
+    (['calefacci', 'heat', 'gas/fuel', 'gasolina', 'fuel'], '_gas_o_bencina'),
+    (['tv/tel', 'tv/phone'], 'internet'),
+    (['basura', 'trash'], 'cuentas'),
+    (['utilidades', 'utilities', 'servicios'], 'cuentas'),
+    (['alimentos', 'groceries', 'comestibles', 'víveres', 'viveres'], 'supermercado'),
+    (['restaurantes', 'dining', 'cenar'], 'comida'),
+    (['licor', 'liquor', 'alcohol'], 'alcohol'),
+    (['comida y bebida', 'food and drink'], 'alimentacion'),
+    (['hipoteca', 'mortgage', 'alquiler', 'rent'], 'arriendo'),
+    (['mantenimiento', 'maintenance'], 'mantencion_casa'),
+    (['muebles', 'furniture', 'suministros del hogar', 'household supplies'], 'hogar'),
+    (['limpieza', 'cleaning'], 'limpieza'),
+    (['electrónica', 'electronica', 'electronics'], 'electronica'),
+    (['mascota', 'pets'], 'mascotas'),
+    (['casa', 'home', 'household'], 'casa'),
+    (['taxi'], 'taxi'),
+    (['autobús', 'autobus', 'bus/train', 'tren'], 'transporte_publico'),
+    (['estacionamiento', 'parking'], 'estacionamiento'),
+    (['coche', 'car'], 'auto'),
+    (['avión', 'avion', 'plane'], 'pasajes'),
+    (['hotel'], 'alojamiento'),
+    (['bicicleta', 'bicycle'], 'transporte'),
+    (['transporte', 'transportation'], 'transporte'),
+    (['médic', 'medic', 'salud', 'health'], 'salud'),
+    (['seguro', 'insurance'], 'seguros'),
+    (['películas', 'peliculas', 'movies'], 'cine'),
+    (['juegos', 'games'], 'juegos'),
+    (['deportes', 'sports'], 'deportes'),
+    (['música', 'musica', 'music'], 'musica'),
+    (['entreten', 'entertainment'], 'entretencion'),
+    (['ropa', 'clothing'], 'ropa'),
+    (['regalos', 'gifts'], 'regalos'),
+    (['educación', 'educacion', 'education'], 'educacion'),
+  ];
+  for (final (words, id) in rules) {
+    if (words.any(c.contains)) {
+      if (id == '_gas_o_bencina') {
+        return (c.contains('calefacci') || c.contains('heat')) ? 'gas' : 'bencina';
+      }
+      return id;
+    }
   }
-  if (has(['dining', 'food', 'liquor', 'restaur', 'comida', 'cenar', 'licor'])) {
-    return 'comida';
-  }
-  if (has(['rent', 'mortgage', 'alquiler', 'hipoteca', 'arriendo',
-    'household', 'furniture', 'maintenance', 'cleaning', 'muebles',
-    'mantenimiento', 'limpieza', 'hogar', 'home', 'casa'])) {
-    return 'casa';
-  }
-  if (has(['electric', 'heat', 'water', 'internet', 'tv', 'phone', 'utilit',
-    'trash', 'utilidades', 'electricidad', 'calefacci', 'agua', 'teléfono', 'telefono',
-    'basura', 'servicios'])) {
-    return 'cuentas';
-  }
-  if (has(['gas/fuel', 'fuel', 'parking', 'car', 'taxi', 'bus', 'train',
-    'transport', 'bicycle', 'combustible', 'gasolina', 'estacionamiento',
-    'coche', 'auto', 'tren', 'transporte', 'bicicleta'])) {
-    return 'transporte';
-  }
-  if (has(['medical', 'médic', 'medic', 'salud', 'health'])) return 'salud';
-  if (has(['entertainment', 'movie', 'game', 'music', 'sport', 'entreten',
-    'película', 'pelicula', 'juego', 'música', 'deporte'])) {
-    return 'entretencion';
-  }
-  if (has(['hotel', 'plane', 'avión', 'avion', 'viaje', 'travel'])) {
-    return 'viajes';
-  }
-  if (has(['cloth', 'ropa'])) return 'ropa';
-  if (has(['pet', 'mascota'])) return 'mascotas';
-  if (has(['gift', 'regalo'])) return 'regalos';
   return 'otros';
 }

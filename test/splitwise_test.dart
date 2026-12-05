@@ -46,7 +46,10 @@ void main() {
     expect(parseAmount('-3.500,50'), -3501);
     expect(parseAmount('12000.00'), 12000);
     expect(mapCategory('Comestibles'), 'supermercado');
-    expect(mapCategory('Electricity'), 'cuentas');
+    expect(mapCategory('Electricidad'), 'luz');
+    expect(mapCategory('Calefacción'), 'gas');
+    expect(mapCategory('Gasolina'), 'bencina');
+    expect(mapCategory('Electricity'), 'luz');
     expect(mapCategory('General'), 'otros');
   });
 }

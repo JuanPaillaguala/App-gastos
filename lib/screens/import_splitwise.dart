@@ -118,6 +118,22 @@ class _ImportSplitwiseScreenState extends State<ImportSplitwiseScreen> {
     }
   }
 
+  Future<void> _recategorize() async {
+    setState(() => _busy = true);
+    try {
+      final n = await Repo.recategorize(g.id, {
+        for (final r in _file!.rows)
+          if (_already.contains(r.key) && !r.isPayment) r.key: mapCategory(r.category)
+      });
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Se actualizaron $n gastos.')));
+    } catch (e) {
+      setState(() => _error = 'No se pudo actualizar: $e');
+    }
+    if (mounted) setState(() => _busy = false);
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -206,7 +222,17 @@ class _ImportSplitwiseScreenState extends State<ImportSplitwiseScreen> {
       ]),
       const Divider(height: 32),
       Text('Se van a importar $expenses gastos y $payments pagos.'),
-      if (skippedDup > 0) Text('$skippedDup filas ya estaban importadas y se saltan.'),
+      if (skippedDup > 0) ...[
+        Text('$skippedDup filas ya estaban importadas y se saltan.'),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          onPressed: _busy ? null : _recategorize,
+          icon: const Icon(Icons.category),
+          label: const Text('Actualizar categorías de lo ya importado'),
+        ),
+        Text('Útil si importaste antes de que existieran subcategorías como Luz o Agua.',
+            style: theme.textTheme.bodySmall),
+      ],
       const SizedBox(height: 8),
       Text('Saldo que dejará la importación:', style: theme.textTheme.titleSmall),
       for (final u in g.members)
