@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -49,6 +50,11 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       final info = await PackageInfo.fromPlatform();
       final mine = int.tryParse(info.buildNumber) ?? 0;
+      if (kIsWeb) {
+        // En la web siempre se carga la última versión: no hay aviso.
+        if (mounted) setState(() => _version = 'web ${info.version} (${info.buildNumber})');
+        return;
+      }
       final latest = await Repo.checkLatestBuild(mine);
       if (mounted) {
         setState(() {

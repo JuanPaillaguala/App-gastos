@@ -5,7 +5,7 @@
 /// En finanzas personales solo: Fecha | Descripción | Categoría | Monto | Tipo
 library;
 
-import 'dart:convert';
+import 'hash.dart';
 
 import 'package:excel/excel.dart' as xl;
 
@@ -483,11 +483,4 @@ List<ParsedRow> parseWorkbook(List<int> bytes, SheetSpec spec) {
   return out;
 }
 
-String _hash(String s) {
-  var h = 0xcbf29ce484222325;
-  for (final c in utf8.encode(s)) {
-    h ^= c;
-    h = h * 0x100000001b3;
-  }
-  return h.toUnsigned(64).toRadixString(16);
-}
+String _hash(String s) => fnv1a64(s);

@@ -1,12 +1,10 @@
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:share_plus/share_plus.dart';
 
 import 'categories.dart';
 import 'data.dart';
+import 'file_save.dart';
 import 'excel_format.dart';
 
 const _xlsxMime =
@@ -31,15 +29,8 @@ String _stamp() {
   return '${n.year}-${n.month.toString().padLeft(2, '0')}-${n.day.toString().padLeft(2, '0')}';
 }
 
-Future<void> _share(List<int> bytes, String name, String subject) async {
-  final dir = await getTemporaryDirectory();
-  final file = File('${dir.path}/$name');
-  await file.writeAsBytes(Uint8List.fromList(bytes));
-  await SharePlus.instance.share(ShareParams(
-    files: [XFile(file.path, mimeType: _xlsxMime)],
-    subject: subject,
-  ));
-}
+Future<void> _share(List<int> bytes, String name, String subject) =>
+    saveOrShareFile(Uint8List.fromList(bytes), name, _xlsxMime, subject);
 
 String _safe(String s) => s.replaceAll(RegExp(r'[^\w\- ]'), '').trim().replaceAll(' ', '-');
 

@@ -5,7 +5,7 @@
 /// correspondía). La última fila es el "Total balance" y se ignora.
 library;
 
-import 'dart:convert';
+import 'hash.dart';
 
 /// Parser CSV simple que respeta comillas.
 List<List<String>> parseCsv(String text) {
@@ -130,15 +130,7 @@ SwFile parseSplitwise(String text) {
   return SwFile(people, rows, skipped);
 }
 
-String _hash(String s) {
-  // FNV-1a de 64 bits (suficiente para detectar duplicados).
-  var h = 0xcbf29ce484222325;
-  for (final c in utf8.encode(s)) {
-    h ^= c;
-    h = h * 0x100000001b3; // se desborda a propósito (64 bits)
-  }
-  return h.toUnsigned(64).toRadixString(16);
-}
+String _hash(String s) => fnv1a64(s);
 
 /// Resultado de convertir una fila a nuestro formato.
 class Converted {

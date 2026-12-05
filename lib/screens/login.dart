@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:material_ui/material_ui.dart';
@@ -11,6 +12,12 @@ Future<void> _ensureInit() async {
 }
 
 Future<void> signInWithGoogle() async {
+  if (kIsWeb) {
+    // En el navegador: ventana de Google de Firebase.
+    await FirebaseAuth.instance
+        .signInWithPopup(GoogleAuthProvider()..setCustomParameters({'prompt': 'select_account'}));
+    return;
+  }
   await _ensureInit();
   final account = await GoogleSignIn.instance.authenticate();
   final idToken = account.authentication.idToken;
@@ -19,6 +26,10 @@ Future<void> signInWithGoogle() async {
 }
 
 Future<void> signOut() async {
+  if (kIsWeb) {
+    await FirebaseAuth.instance.signOut();
+    return;
+  }
   await _ensureInit();
   await GoogleSignIn.instance.signOut();
   await FirebaseAuth.instance.signOut();
@@ -46,7 +57,9 @@ class _LoginScreenState extends State<LoginScreen> {
         _error = 'No se pudo iniciar sesión (${e.code.name}).';
       }
     } on FirebaseAuthException catch (e) {
-      _error = 'Error de Firebase: ${e.code}';
+      if (e.code != 'popup-closed-by-user' && e.code != 'cancelled-popup-request') {
+        _error = 'Error de Firebase: ${e.code}';
+      }
     } catch (e) {
       _error = 'Error: $e';
     }
