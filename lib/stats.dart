@@ -8,7 +8,7 @@
 ///                     i: {cat: ingreso}}}        (ingresos, solo personales)
 library;
 
-const statsVersion = 1;
+const statsVersion = 2; // 2: agrega catMemory (sugerencias)
 
 String monthKey(DateTime d) =>
     'm${d.year}${d.month.toString().padLeft(2, '0')}';

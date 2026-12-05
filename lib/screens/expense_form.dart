@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../categories.dart';
+import '../suggest.dart';
 import '../data.dart';
 import '../format.dart';
 import '../logic.dart';
@@ -27,6 +28,8 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
   final _amount = TextEditingController();
   late DateTime _date;
   late String _category;
+  bool _catTouched = false; // la eligió a mano: ya no se sugiere
+  bool _suggested = false; // la categoría actual vino de la sugerencia
   late String _paidBy;
   SplitMode _mode = SplitMode.equal;
   late Set<String> _included; // para modo igual
@@ -46,6 +49,23 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
   Category get _selectedCat =>
       categoryById(_category, [...g.customCategories, ..._extraCats]);
 
+  String _defaultCat() => _income ? 'sueldo' : 'supermercado';
+
+  /// Al escribir la descripción, propone la categoría (si no la eligió a mano).
+  void _suggest() {
+    if (_catTouched) return;
+    final ids = _cats.map((c) => c.id).toSet();
+    final s = suggestCategory(_desc.text, g.catMemory,
+        valid: ids.contains, income: _income);
+    final next = s ?? _defaultCat();
+    if (next != _category || _suggested != (s != null)) {
+      setState(() {
+        _category = next;
+        _suggested = s != null;
+      });
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -55,6 +75,7 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
       _exact[u] = TextEditingController();
     }
     if (e == null) {
+      _desc.addListener(_suggest);
       _date = DateTime.now();
       _category = 'supermercado';
       _paidBy = me.uid;
@@ -253,7 +274,10 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
             selected: {_income},
             onSelectionChanged: (v) => setState(() {
               _income = v.first;
-              _category = _income ? 'sueldo' : 'supermercado';
+              _category = _defaultCat();
+              _catTouched = false;
+              _suggested = false;
+              if (widget.expense == null) _suggest();
             }),
           ),
           const SizedBox(height: 12),
@@ -302,10 +326,12 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
                     _extraCats.add(c);
                   }
                   _category = c.id;
+                  _catTouched = true;
+                  _suggested = false;
                 });
               },
               child: Row(children: [
-                Icon(_selectedCat.icon, size: 18),
+                Icon(_suggested ? Icons.auto_awesome : _selectedCat.icon, size: 18),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(fullName(_selectedCat, [...g.customCategories, ..._extraCats]),
@@ -315,6 +341,13 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
             ),
           ),
         ]),
+        if (_suggested)
+          Padding(
+            padding: const EdgeInsets.only(top: 6, left: 4),
+            child: Text('Categoría sugerida por la descripción. Tócala para cambiarla.',
+                style: theme.textTheme.bodySmall
+                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+          ),
         if (!personal) ..._sharedSection(theme, preview, err, others),
         const SizedBox(height: 12),
         TextField(

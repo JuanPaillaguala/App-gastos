@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 
 import 'categories.dart';
 import 'stats.dart';
+import 'suggest.dart';
 
 final _db = FirebaseFirestore.instance;
 User get me => FirebaseAuth.instance.currentUser!;
@@ -37,6 +38,9 @@ class Group {
   final GroupStats stats;
   final int statsVersion;
 
+  /// Descripción normalizada -> categoría usada (ver suggest.dart).
+  final Map<String, String> catMemory;
+
   /// Apariencia del grupo.
   final String? icon;
   final int? color;
@@ -53,6 +57,8 @@ class Group {
             .map((k, v) => MapEntry(k, (v as num).toInt())),
         stats = GroupStats(Map<String, dynamic>.from(d.data()?['stats'] ?? const {})),
         statsVersion = (d.data()?['statsVersion'] as num?)?.toInt() ?? 0,
+        catMemory = Map<String, dynamic>.from(d.data()?['catMemory'] ?? const {})
+            .map((k, v) => MapEntry(k, v.toString())),
         icon = d.data()?['icon'] as String?,
         color = (d.data()?['color'] as num?)?.toInt(),
         budgets = Map<String, dynamic>.from(d.data()?['budgets'] ?? const {})
@@ -324,6 +330,15 @@ class Repo {
     });
   }
 
+  /// Recuerda la categoría usada para cada descripción (para sugerirla).
+  static void _remember(WriteBatch b, String gid, List<Map<String, dynamic>> items) {
+    final mem = buildCatMemory(items);
+    if (mem.isEmpty) return;
+    b.update(groups.doc(gid), <Object, Object?>{
+      for (final e in mem.entries) FieldPath(['catMemory', e.key]): e.value,
+    });
+  }
+
   /// Crea ([old] == null) o edita un movimiento.
   static void saveExpense(String gid, Expense? old, Map<String, dynamic> data) {
     final b = _db.batch();
@@ -347,6 +362,7 @@ class Repo {
     }
     final eff = diffEffects(effectOf(full), effectOf(old?.raw));
     if (eff.isNotEmpty) b.update(groups.doc(gid), _increments(eff));
+    _remember(b, gid, [full]);
     _logActivity(b, gid, old == null ? 'crea' : 'edita', full);
     b.commit();
   }
@@ -411,6 +427,7 @@ class Repo {
       }
       final eff = sumEffects(chunk.map(effectOf));
       if (eff.isNotEmpty) b.update(groups.doc(gid), _increments(eff));
+      _remember(b, gid, chunk);
       await b.commit();
     }
     final b = _db.batch();
@@ -431,6 +448,7 @@ class Repo {
     await groups.doc(gid).update({
       'balances': r.balances,
       'stats': r.stats,
+      'catMemory': buildCatMemory(s.docs.map((d) => d.data())),
       'statsVersion': statsVersion,
     });
   }
