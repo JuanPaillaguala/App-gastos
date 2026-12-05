@@ -22,5 +22,9 @@ const categories = <Category>[
   Category('otros', 'Otros', Icons.category),
 ];
 
-Category categoryById(String? id) =>
-    categories.firstWhere((c) => c.id == id, orElse: () => categories.last);
+Category categoryById(String? id) => id == 'pago'
+    ? paymentCategory
+    : categories.firstWhere((c) => c.id == id, orElse: () => categories.last);
+
+/// Categoría interna de los pagos (no aparece al crear gastos).
+const paymentCategory = Category('pago', 'Pago', Icons.payments);

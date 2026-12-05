@@ -6,6 +6,7 @@ import '../format.dart';
 import '../logic.dart';
 import 'expense_form.dart';
 import 'group_settings.dart';
+import 'payment.dart';
 
 class GroupScreen extends StatelessWidget {
   final String groupId;
@@ -115,6 +116,17 @@ class _ExpenseTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (e.type == 'payment') {
+      final to = e.splits.keys.first;
+      return ListTile(
+        leading: const CircleAvatar(child: Icon(Icons.payments, size: 20)),
+        title: Text('${g.nameOf(e.paidBy)} le pagó a ${g.nameOf(to)}'),
+        subtitle: Text(shortDate(e.date)),
+        trailing: Text(money(e.amount),
+            style: const TextStyle(fontWeight: FontWeight.w600)),
+        onTap: () => showPaymentDetail(context, g, e),
+      );
+    }
     final myShare = e.splits[me.uid] ?? 0;
     final iPaid = e.paidBy == me.uid;
     final myEffect = (iPaid ? e.amount : 0) - myShare;
@@ -176,16 +188,22 @@ class _Balances extends StatelessWidget {
           child: ListTile(
             leading: const Icon(Icons.swap_horiz),
             title: Text('${g.nameOf(d.from)} → ${g.nameOf(d.to)}'),
-            subtitle: Text(d.from == me.uid
-                ? 'Tú debes pagar'
-                : d.to == me.uid
-                    ? 'Te deben pagar'
-                    : ''),
-            trailing: Text(money(d.amount),
+            subtitle: Text(money(d.amount),
                 style: theme.textTheme.titleMedium
                     ?.copyWith(fontWeight: FontWeight.bold)),
+            trailing: FilledButton.tonal(
+              onPressed: () => showPaymentDialog(context, g,
+                  from: d.from, to: d.to, amount: d.amount),
+              child: const Text('Saldar'),
+            ),
           ),
         ),
+      const SizedBox(height: 8),
+      OutlinedButton.icon(
+        onPressed: () => showPaymentDialog(context, g),
+        icon: const Icon(Icons.payments),
+        label: const Text('Registrar otro pago'),
+      ),
       const SizedBox(height: 24),
       Text('Saldo de cada uno', style: theme.textTheme.titleMedium),
       const SizedBox(height: 8),
@@ -212,7 +230,7 @@ class _Balances extends StatelessWidget {
       const SizedBox(height: 8),
       Text(
         'Positivo = le deben. Negativo = debe. '
-        'En el próximo paso se podrán registrar pagos para saldar.',
+        '"Saldar" registra un pago por el monto total; puedes cambiarlo si fue un abono.',
         style: theme.textTheme.bodySmall,
       ),
     ]);

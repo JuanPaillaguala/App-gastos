@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../backup.dart';
 import '../data.dart';
+import 'import_splitwise.dart';
 
 class GroupSettingsScreen extends StatelessWidget {
   final String groupId;
@@ -63,10 +65,42 @@ class GroupSettingsScreen extends StatelessWidget {
                 label: const Text('Invitar por correo'),
               ),
             ),
+            const Divider(),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: Text('Datos', style: theme.textTheme.titleSmall),
+            ),
+            ListTile(
+              leading: const Icon(Icons.upload_file),
+              title: const Text('Importar desde Splitwise'),
+              subtitle: const Text('Archivo CSV exportado de un grupo'),
+              onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                      builder: (_) => ImportSplitwiseScreen(group: g))),
+            ),
+            ListTile(
+              leading: const Icon(Icons.save_alt),
+              title: const Text('Exportar respaldo de este grupo'),
+              subtitle: const Text('CSV para guardar en Drive, correo, etc.'),
+              onTap: () => _export(context, [g]),
+            ),
+            const SizedBox(height: 24),
           ]),
         );
       },
     );
+  }
+
+  Future<void> _export(BuildContext context, List<Group> groups) async {
+    try {
+      await exportBackup(groups);
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('No se pudo exportar: $e')));
+      }
+    }
   }
 
   Future<void> _rename(BuildContext context, Group g) async {

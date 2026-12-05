@@ -10,6 +10,11 @@ Flutter + Firebase (Auth con Google y Firestore), todo en el plan gratuito.
 - Saldo acumulado: quién le debe a quién, simplificado.
 - Funciona sin conexión y sincroniza al volver la señal.
 
+## Paso 2
+- Registrar pagos para saldar ("Saldar" en la pestaña Saldos).
+- Importar el CSV exportado de Splitwise (Grupo > engranaje > Importar). Reproduce el saldo exacto y no duplica si se importa dos veces.
+- Exportar respaldo CSV (menú de inicio o configuración del grupo).
+
 ## Hoja de ruta
 1. Base (este paso).
 2. Importar CSV de Splitwise, categorías, registrar pagos para saldar.

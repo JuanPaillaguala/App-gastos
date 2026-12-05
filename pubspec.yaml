@@ -1,13 +1,14 @@
 name: app
 description: "App de gastos compartidos y personales"
 publish_to: 'none'
-version: 0.1.0+1
+version: 0.2.0+2
 
 environment:
   sdk: ^3.14.2
 
 dependencies:
   cloud_firestore: ^7.2.0
+  file_picker: ^13.4.1
   firebase_auth: ^7.1.0
   firebase_core: ^5.2.0
   flutter:
@@ -17,6 +18,8 @@ dependencies:
   google_sign_in: ^7.2.0
   intl: ^0.20.3
   material_ui: ^1.1.0
+  path_provider: ^2.1.6
+  share_plus: ^13.3.1
 
 dev_dependencies:
   flutter_test:

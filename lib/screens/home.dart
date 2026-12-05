@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../backup.dart';
 import '../data.dart';
 import '../format.dart';
 import '../logic.dart';
@@ -16,14 +17,26 @@ class HomeScreen extends StatelessWidget {
         title: const Text('Mis grupos'),
         actions: [
           PopupMenuButton<String>(
-            onSelected: (v) {
+            onSelected: (v) async {
               if (v == 'logout') signOut();
+              if (v == 'backup') {
+                try {
+                  await exportBackup(await Repo.myGroups().first);
+                } catch (e) {
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('No se pudo exportar: $e')));
+                  }
+                }
+              }
             },
             itemBuilder: (_) => [
               PopupMenuItem(
                 enabled: false,
                 child: Text(me.email ?? ''),
               ),
+              const PopupMenuItem(
+                  value: 'backup', child: Text('Exportar respaldo (CSV)')),
               const PopupMenuItem(value: 'logout', child: Text('Cerrar sesión')),
             ],
           ),

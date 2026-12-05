@@ -166,4 +166,52 @@ class Repo {
 
   static void deleteExpense(String gid, String id) =>
       expenses(gid).doc(id).delete();
+
+  /// Registra un pago de [from] a [to] para saldar deudas.
+  static void savePayment(
+      String gid, String from, String to, int amount, DateTime date) {
+    expenses(gid).add({
+      'type': 'payment',
+      'description': 'Pago',
+      'amount': amount,
+      'paidBy': from,
+      'splits': {to: amount},
+      'splitMode': 'exact',
+      'percents': <String, double>{},
+      'category': 'pago',
+      'date': Timestamp.fromDate(DateTime(date.year, date.month, date.day, 12)),
+      'createdBy': me.uid,
+      'createdAt': FieldValue.serverTimestamp(),
+    });
+  }
+
+  /// Claves de filas ya importadas desde Splitwise en este grupo.
+  static Future<Set<String>> importedKeys(String gid) async {
+    final s = await expenses(gid).get();
+    return {
+      for (final d in s.docs)
+        if (d.data()['importKey'] is String) d.data()['importKey'] as String
+    };
+  }
+
+  /// Escribe muchos gastos en lotes (Firestore permite 500 por lote).
+  static Future<void> bulkAdd(
+      String gid, List<Map<String, dynamic>> items) async {
+    for (var i = 0; i < items.length; i += 400) {
+      final batch = _db.batch();
+      for (final it in items.skip(i).take(400)) {
+        batch.set(expenses(gid).doc(), {
+          ...it,
+          'createdBy': me.uid,
+          'createdAt': FieldValue.serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+  }
+
+  static Future<List<Expense>> allExpenses(String gid) async {
+    final s = await expenses(gid).orderBy('date').get();
+    return s.docs.map(Expense.fromDoc).toList();
+  }
 }
