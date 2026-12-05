@@ -6,6 +6,7 @@ import '../categories.dart';
 import '../data.dart';
 import '../format.dart';
 import '../logic.dart';
+import '../stats.dart';
 import 'category_picker.dart';
 
 enum SplitMode { equal, percent, exact }
@@ -21,6 +22,8 @@ class ExpenseFormScreen extends StatefulWidget {
 
 class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
   final _desc = TextEditingController();
+  final _notes = TextEditingController();
+  bool _repeat = false;
   final _amount = TextEditingController();
   late DateTime _date;
   late String _category;
@@ -60,6 +63,7 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
     } else {
       _income = e.isIncome;
       _desc.text = e.description;
+      _notes.text = e.notes;
       _amount.text = thousands(e.amount);
       _date = e.date;
       _category = e.category;
@@ -155,7 +159,7 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
       _snack(err!);
       return;
     }
-    Repo.saveExpense(g.id, widget.expense?.id, {
+    final data = <String, dynamic>{
       'type': _income ? 'income' : 'expense',
       'description': _desc.text.trim(),
       'amount': _total,
@@ -169,9 +173,16 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
       'category': _cats.any((c) => c.id == _category)
           ? _category
           : (_income ? 'otros_ingresos' : 'otros'),
+      'notes': _notes.text.trim(),
       'date': Timestamp.fromDate(
           DateTime(_date.year, _date.month, _date.day, 12)),
-    });
+    };
+    Repo.saveExpense(g.id, widget.expense, data);
+    if (_repeat && widget.expense == null) {
+      final template = Map<String, dynamic>.from(data)..remove('date');
+      // Este mes ya quedó creado; desde el próximo se crea solo.
+      Repo.saveRecurring(g.id, null, template, _date.day, startMonth: monthKey(_date));
+    }
     Navigator.pop(context);
   }
 
@@ -192,8 +203,9 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
       ),
     );
     if (ok == true && mounted) {
-      Repo.deleteExpense(g.id, widget.expense!.id);
-      Navigator.pop(context);
+      Repo.deleteExpense(g.id, widget.expense!);
+      // La pantalla anterior muestra "Deshacer".
+      Navigator.pop(context, widget.expense);
     }
   }
 
@@ -216,6 +228,10 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
                 tooltip: 'Eliminar',
                 onPressed: _delete,
                 icon: const Icon(Icons.delete_outline)),
+          IconButton(
+              tooltip: 'Guardar',
+              onPressed: _save,
+              icon: const Icon(Icons.check)),
         ],
       ),
       bottomNavigationBar: SafeArea(
@@ -242,21 +258,24 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
           ),
           const SizedBox(height: 12),
         ],
+        // El monto va primero y grande, con el teclado ya abierto.
+        TextField(
+          controller: _amount,
+          autofocus: widget.expense == null,
+          keyboardType: TextInputType.number,
+          textAlign: TextAlign.center,
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly, _ThousandsFormatter()],
+          style: theme.textTheme.displaySmall?.copyWith(fontWeight: FontWeight.w600),
+          decoration: const InputDecoration(
+              hintText: '0', prefixText: '\$ ', border: InputBorder.none),
+          onChanged: (_) => setState(() {}),
+        ),
+        const SizedBox(height: 8),
         TextField(
           controller: _desc,
           textCapitalization: TextCapitalization.sentences,
           decoration: const InputDecoration(
               labelText: 'Descripción', border: OutlineInputBorder()),
-        ),
-        const SizedBox(height: 12),
-        TextField(
-          controller: _amount,
-          keyboardType: TextInputType.number,
-          inputFormatters: [FilteringTextInputFormatter.digitsOnly, _ThousandsFormatter()],
-          style: theme.textTheme.headlineSmall,
-          decoration: const InputDecoration(
-              labelText: 'Monto', prefixText: '\$ ', border: OutlineInputBorder()),
-          onChanged: (_) => setState(() {}),
         ),
         const SizedBox(height: 12),
         Row(children: [
@@ -297,6 +316,35 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
           ),
         ]),
         if (!personal) ..._sharedSection(theme, preview, err, others),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _notes,
+          minLines: 1,
+          maxLines: 4,
+          textCapitalization: TextCapitalization.sentences,
+          decoration: const InputDecoration(
+              labelText: 'Notas (opcional)',
+              prefixIcon: Icon(Icons.notes),
+              border: OutlineInputBorder()),
+        ),
+        if (widget.expense == null)
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            value: _repeat,
+            onChanged: (v) => setState(() => _repeat = v),
+            title: const Text('Repetir todos los meses'),
+            subtitle: Text(_repeat
+                ? 'Se creará solo el día ${_date.day.clamp(1, 28)} de cada mes'
+                : 'Para arriendo, suscripciones, cuentas...'),
+          ),
+        if (widget.expense?.recurringId != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text('Creado automáticamente (gasto recurrente). '
+                'Para cambiar los próximos, ve a Configuración del grupo › Gastos recurrentes.',
+                style: theme.textTheme.bodySmall),
+          ),
+        if (widget.expense != null) _history(theme),
         const SizedBox(height: 24),
       ]),
     );
@@ -356,6 +404,24 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
           Text('Gasto personal: no genera deuda, pero cuenta en los resúmenes.',
               style: theme.textTheme.bodySmall),
     ];
+  }
+
+  Widget _history(ThemeData theme) {
+    final e = widget.expense!;
+    final parts = <String>[
+      if (e.createdBy != null) 'Agregado por ${g.nameOf(e.createdBy!)}',
+      if (e.updatedBy != null)
+        'editado por ${g.nameOf(e.updatedBy!)}${e.updatedAt == null ? '' : ' el ${shortDate(e.updatedAt!)}'}',
+    ];
+    if (parts.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Row(children: [
+        const Icon(Icons.history, size: 16),
+        const SizedBox(width: 6),
+        Expanded(child: Text(parts.join(' · '), style: theme.textTheme.bodySmall)),
+      ]),
+    );
   }
 
   Widget _splitRow(String u, Map<String, int>? preview) {

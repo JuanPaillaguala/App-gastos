@@ -3,7 +3,9 @@ import 'package:material_ui/material_ui.dart';
 import '../categories.dart';
 import '../data.dart';
 import '../format.dart';
+import '../group_style.dart';
 import '../logic.dart';
+import '../stats.dart';
 import '../theme.dart';
 import 'budget.dart';
 import 'charts.dart';
@@ -11,14 +13,48 @@ import 'expense_form.dart';
 import 'group_settings.dart';
 import 'payment.dart';
 
-class GroupScreen extends StatelessWidget {
+class GroupScreen extends StatefulWidget {
   final String groupId;
   const GroupScreen({super.key, required this.groupId});
+  @override
+  State<GroupScreen> createState() => _GroupScreenState();
+}
+
+class _GroupScreenState extends State<GroupScreen> {
+  late final Stream<Group> _group = Repo.group(widget.groupId);
+  late Stream<List<Expense>> _expenses;
+  int _limit = 60;
+  bool _maintenanceDone = false;
+  // Ocultos al deslizar (hasta que la base de datos confirme el borrado).
+  final _hidden = <String>{};
+
+  @override
+  void initState() {
+    super.initState();
+    _expenses = Repo.groupExpenses(widget.groupId, limit: _limit);
+  }
+
+  void _more() => setState(() {
+        _limit += 100;
+        _expenses = Repo.groupExpenses(widget.groupId, limit: _limit);
+      });
+
+  /// Una vez por apertura: calcula totales si faltan y crea recurrentes.
+  Future<void> _maintenance(Group g) async {
+    if (_maintenanceDone) return;
+    _maintenanceDone = true;
+    try {
+      if (g.statsVersion < statsVersion) await Repo.rebuildStats(g.id);
+      await Repo.runRecurring(g.id);
+    } catch (_) {
+      // Sin conexión: se intenta la próxima vez.
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<Group>(
-      stream: Repo.group(groupId),
+      stream: _group,
       builder: (context, gs) {
         final g = gs.data;
         if (g == null) {
@@ -30,10 +66,13 @@ class GroupScreen extends StatelessWidget {
                     : const CircularProgressIndicator()),
           );
         }
+        _maintenance(g);
         return StreamBuilder<List<Expense>>(
-          stream: Repo.groupExpenses(groupId),
+          stream: _expenses,
           builder: (context, es) {
-            final expenses = es.data ?? const <Expense>[];
+            final expenses = (es.data ?? const <Expense>[])
+                .where((e) => !_hidden.contains(e.id))
+                .toList();
             return Scaffold(
               floatingActionButton: FloatingActionButton.extended(
                 onPressed: () => Navigator.push(
@@ -45,8 +84,8 @@ class GroupScreen extends StatelessWidget {
               ),
               body: CustomScrollView(slivers: [
                 _Header(g),
-                SliverToBoxAdapter(child: _Summary(g, expenses, loading: !es.hasData)),
-                SliverToBoxAdapter(child: _Actions(g, expenses)),
+                SliverToBoxAdapter(child: _Summary(g)),
+                SliverToBoxAdapter(child: _Actions(g)),
                 if (es.hasError)
                   SliverFillRemaining(
                       child: Center(child: Text('Error: ${es.error}')))
@@ -67,8 +106,21 @@ class GroupScreen extends StatelessWidget {
                       ),
                     ),
                   )
-                else
-                  _ExpenseSliver(g, expenses),
+                else ...[
+                  _ExpenseSliver(g, expenses, onDismiss: (e) {
+                    setState(() => _hidden.add(e.id));
+                    Repo.deleteExpense(g.id, e);
+                    showUndoDelete(context, g, e, onUndo: () => setState(() => _hidden.remove(e.id)));
+                  }),
+                  if (expenses.length >= _limit)
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: OutlinedButton(
+                            onPressed: _more, child: const Text('Ver más antiguos')),
+                      ),
+                    ),
+                ],
                 const SliverToBoxAdapter(child: SizedBox(height: 96)),
               ]),
             );
@@ -79,6 +131,23 @@ class GroupScreen extends StatelessWidget {
   }
 }
 
+/// Muestra "Se eliminó ... Deshacer".
+void showUndoDelete(BuildContext context, Group g, Expense e, {VoidCallback? onUndo}) {
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(
+      content: Text('Se eliminó "${e.isPayment ? 'Pago' : e.description}"'),
+      duration: const Duration(seconds: 6),
+      action: SnackBarAction(
+        label: 'Deshacer',
+        onPressed: () {
+          Repo.restoreExpense(g.id, e);
+          onUndo?.call();
+        },
+      ),
+    ));
+}
+
 /// Encabezado con color del tema y nombre grande del grupo.
 class _Header extends StatelessWidget {
   final Group g;
@@ -86,7 +155,7 @@ class _Header extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final scheme = groupScheme(context, g);
     final dark = Theme.of(context).brightness == Brightness.dark;
     final top = dark ? scheme.primaryContainer : scheme.primary;
     final bottom = Color.lerp(top, Colors.black, dark ? 0.35 : 0.25)!;
@@ -121,7 +190,7 @@ class _Header extends StatelessWidget {
             child: Padding(
               padding: const EdgeInsets.only(right: 16, top: 24),
               child: Icon(
-                g.personal ? Icons.lock_outline : Icons.favorite,
+                groupIcon(g),
                 size: 120,
                 color: fg.withValues(alpha: 0.12),
               ),
@@ -136,21 +205,17 @@ class _Header extends StatelessWidget {
 /// Resumen grande: quién le debe a quién (o gastos del mes si es personal).
 class _Summary extends StatelessWidget {
   final Group g;
-  final List<Expense> expenses;
-  final bool loading;
-  const _Summary(this.g, this.expenses, {required this.loading});
+  const _Summary(this.g);
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final big = theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600);
-    if (loading) return const SizedBox(height: 24);
     Widget content;
     if (g.personal) {
-      final now = DateTime.now();
-      final month = expenses.where((e) => e.date.year == now.year && e.date.month == now.month);
-      final spent = month.where((e) => e.isExpense).fold(0, (a, e) => a + e.amount);
-      final inc = month.where((e) => e.isIncome).fold(0, (a, e) => a + e.amount);
+      final mk = monthKey(DateTime.now());
+      final spent = g.stats.total(mk);
+      final inc = g.stats.income(mk).values.fold(0, (a, b) => a + b);
       content = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text.rich(TextSpan(style: big, children: [
           const TextSpan(text: 'Gastaste '),
@@ -162,8 +227,7 @@ class _Summary extends StatelessWidget {
               style: theme.textTheme.bodyMedium),
       ]);
     } else {
-      final net = netBalances(expenses.map((e) => e.raw));
-      final debts = simplifyDebts(net);
+      final debts = simplifyDebts(g.balances);
       final mine = debts.where((d) => d.from == me.uid || d.to == me.uid).toList();
       if (debts.isEmpty) {
         content = Text('Están a mano ✨', style: big);
@@ -191,8 +255,7 @@ class _Summary extends StatelessWidget {
 /// Botones tipo píldora: Saldar, Gráficos, Saldos / Resumen.
 class _Actions extends StatelessWidget {
   final Group g;
-  final List<Expense> expenses;
-  const _Actions(this.g, this.expenses);
+  const _Actions(this.g);
 
   @override
   Widget build(BuildContext context) {
@@ -216,7 +279,7 @@ class _Actions extends StatelessWidget {
       child: Row(children: [
         if (!g.personal)
           pill(Icons.handshake_outlined, 'Saldar', () {
-            final debts = simplifyDebts(netBalances(expenses.map((e) => e.raw)));
+            final debts = simplifyDebts(g.balances);
             final mine = debts.where((d) => d.from == me.uid || d.to == me.uid);
             final d = mine.isNotEmpty ? mine.first : (debts.isNotEmpty ? debts.first : null);
             showPaymentDialog(context, g, from: d?.from, to: d?.to, amount: d?.amount);
@@ -226,7 +289,7 @@ class _Actions extends StatelessWidget {
             () => push(ChartsScreen(groups: [g], initialScope: g.id))),
         if (g.personal)
           pill(Icons.account_balance_wallet_outlined, 'Resumen',
-              () => push(_Page('Resumen', _PersonalSummary(expenses))))
+              () => push(_Page('Resumen', _PersonalSummaryLive(g.id))))
         else
           pill(Icons.balance, 'Saldos',
               () => push(_Page('Saldos', _BalancesLive(g.id)))),
@@ -251,19 +314,29 @@ class _BalancesLive extends StatelessWidget {
   @override
   Widget build(BuildContext context) => StreamBuilder<Group>(
         stream: Repo.group(gid),
-        builder: (context, gs) => StreamBuilder<List<Expense>>(
-          stream: Repo.groupExpenses(gid),
-          builder: (context, es) => gs.data == null || es.data == null
-              ? const Center(child: CircularProgressIndicator())
-              : _Balances(gs.data!, es.data!),
-        ),
+        builder: (context, gs) => gs.data == null
+            ? const Center(child: CircularProgressIndicator())
+            : _Balances(gs.data!),
+      );
+}
+
+class _PersonalSummaryLive extends StatelessWidget {
+  final String gid;
+  const _PersonalSummaryLive(this.gid);
+  @override
+  Widget build(BuildContext context) => StreamBuilder<Group>(
+        stream: Repo.group(gid),
+        builder: (context, gs) => gs.data == null
+            ? const Center(child: CircularProgressIndicator())
+            : _PersonalSummary(gs.data!),
       );
 }
 
 class _ExpenseSliver extends StatelessWidget {
   final Group g;
   final List<Expense> expenses;
-  const _ExpenseSliver(this.g, this.expenses);
+  final void Function(Expense) onDismiss;
+  const _ExpenseSliver(this.g, this.expenses, {required this.onDismiss});
 
   @override
   Widget build(BuildContext context) {
@@ -282,7 +355,7 @@ class _ExpenseSliver extends StatelessWidget {
         ));
         lastMonth = m;
       }
-      items.add(_ExpenseTile(g, e));
+      items.add(_ExpenseTile(g, e, onDismiss));
     }
     return SliverList(delegate: SliverChildListDelegate(items));
   }
@@ -293,7 +366,8 @@ const _months = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 
 class _ExpenseTile extends StatelessWidget {
   final Group g;
   final Expense e;
-  const _ExpenseTile(this.g, this.e);
+  final void Function(Expense) onDismiss;
+  const _ExpenseTile(this.g, this.e, this.onDismiss);
 
   @override
   Widget build(BuildContext context) {
@@ -339,11 +413,16 @@ class _ExpenseTile extends StatelessWidget {
       }
     }
 
-    return InkWell(
-      onTap: () => e.isPayment
-          ? showPaymentDetail(context, g, e)
-          : Navigator.push(context,
-              MaterialPageRoute(builder: (_) => ExpenseFormScreen(group: g, expense: e))),
+    final tile = InkWell(
+      onTap: () async {
+        if (e.isPayment) {
+          showPaymentDetail(context, g, e);
+          return;
+        }
+        final deleted = await Navigator.push<Expense?>(context,
+            MaterialPageRoute(builder: (_) => ExpenseFormScreen(group: g, expense: e)));
+        if (deleted != null && context.mounted) showUndoDelete(context, g, deleted);
+      },
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
         child: Row(children: [
@@ -372,10 +451,22 @@ class _ExpenseTile extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.bodyLarge?.copyWith(fontWeight: FontWeight.w500)),
-              Text(subtitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
+              Row(children: [
+                Flexible(
+                  child: Text(subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
+                ),
+                if (e.notes.isNotEmpty) ...[
+                  const SizedBox(width: 4),
+                  Icon(Icons.notes, size: 14, color: scheme.onSurfaceVariant),
+                ],
+                if (e.recurringId != null) ...[
+                  const SizedBox(width: 4),
+                  Icon(Icons.repeat, size: 14, color: scheme.onSurfaceVariant),
+                ],
+              ]),
             ]),
           ),
           const SizedBox(width: 8),
@@ -392,24 +483,39 @@ class _ExpenseTile extends StatelessWidget {
         ]),
       ),
     );
+    return Dismissible(
+      key: ValueKey(e.id),
+      direction: DismissDirection.endToStart,
+      background: Container(
+        color: theme.colorScheme.errorContainer,
+        alignment: Alignment.centerRight,
+        padding: const EdgeInsets.only(right: 24),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Text('Eliminar', style: TextStyle(color: theme.colorScheme.onErrorContainer)),
+          const SizedBox(width: 8),
+          Icon(Icons.delete_outline, color: theme.colorScheme.onErrorContainer),
+        ]),
+      ),
+      onDismissed: (_) => onDismiss(e),
+      child: tile,
+    );
   }
 }
 
 class _Balances extends StatelessWidget {
   final Group g;
-  final List<Expense> expenses;
-  const _Balances(this.g, this.expenses);
+  const _Balances(this.g);
 
   @override
   Widget build(BuildContext context) {
-    final net = netBalances(expenses.map((e) => e.raw));
+    final net = g.balances;
     final debts = simplifyDebts(net);
     final theme = Theme.of(context);
     // Total gastado por persona (su parte), excluyendo pagos.
-    final spent = <String, int>{};
-    for (final e in expenses.where((e) => e.type == 'expense')) {
-      e.splits.forEach((u, v) => spent[u] = (spent[u] ?? 0) + v);
-    }
+    final spent = <String, int>{
+      for (final u in g.members)
+        u: g.stats.months.fold(0, (a, mk) => a + g.stats.total(mk, uid: u)),
+    };
     return ListView(padding: const EdgeInsets.all(16), children: [
       Text('Quién le debe a quién', style: theme.textTheme.titleMedium),
       const SizedBox(height: 8),
@@ -474,18 +580,19 @@ class _Balances extends StatelessWidget {
 
 /// Resumen de finanzas personales: ingresos, gastos y ahorro por mes.
 class _PersonalSummary extends StatelessWidget {
-  final List<Expense> expenses;
-  const _PersonalSummary(this.expenses);
+  final Group g;
+  const _PersonalSummary(this.g);
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final months = <DateTime, (int, int)>{};
-    for (final e in expenses) {
-      final k = DateTime(e.date.year, e.date.month);
-      final (inc, exp) = months[k] ?? (0, 0);
-      months[k] = e.isIncome ? (inc + e.amount, exp) : (inc, exp + e.amount);
-    }
+    final months = <DateTime, (int, int)>{
+      for (final mk in g.stats.months)
+        monthFromKey(mk): (
+          g.stats.income(mk).values.fold(0, (a, b) => a + b),
+          g.stats.total(mk),
+        ),
+    }..removeWhere((_, v) => v.$1 == 0 && v.$2 == 0);
     final keys = months.keys.toList()..sort((a, b) => b.compareTo(a));
     if (keys.isEmpty) {
       return const Center(

@@ -71,7 +71,7 @@ class _ExcelImportScreenState extends State<ExcelImportScreen> {
             'importKey': r.key,
             'source': 'excel',
           }
-      ]);
+      ], source: 'Excel');
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Se cargaron ${items.length} movimientos.')));

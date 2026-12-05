@@ -2,8 +2,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data.dart';
 import '../excel_io.dart';
+import '../group_style.dart';
 import 'categories_screen.dart';
 import 'excel_import.dart';
+import 'recurring.dart';
 import 'import_splitwise.dart';
 
 class GroupSettingsScreen extends StatelessWidget {
@@ -34,6 +36,21 @@ class GroupSettingsScreen extends StatelessWidget {
               title: Text(g.name),
               subtitle: const Text('Cambiar nombre'),
               onTap: () => _rename(context, g),
+            ),
+            ListTile(
+              leading: Icon(groupIcon(g), color: groupColor(g)),
+              title: const Text('Ícono y color del grupo'),
+              onTap: () async {
+                final r = await pickGroupStyle(context, icon: g.icon, color: g.color);
+                if (r != null) Repo.setAppearance(g.id, r.$1, r.$2);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.repeat),
+              title: const Text('Gastos recurrentes'),
+              subtitle: const Text('Ver, pausar o eliminar'),
+              onTap: () => Navigator.push(context,
+                  MaterialPageRoute(builder: (_) => RecurringScreen(group: g))),
             ),
             ListTile(
               leading: const Icon(Icons.category),
@@ -107,6 +124,19 @@ class GroupSettingsScreen extends StatelessWidget {
                         builder: (_) => ImportSplitwiseScreen(group: g))),
               ),
             ],
+            const Divider(),
+            ListTile(
+              leading: const Icon(Icons.calculate_outlined),
+              title: const Text('Recalcular totales'),
+              subtitle: const Text('Si algún saldo o gráfico no cuadra'),
+              onTap: () => _run(context, () async {
+                await Repo.rebuildStats(g.id);
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Totales recalculados.')));
+                }
+              }),
+            ),
             const SizedBox(height: 24),
           ]),
         );

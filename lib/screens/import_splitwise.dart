@@ -105,7 +105,7 @@ class _ImportSplitwiseScreenState extends State<ImportSplitwiseScreen> {
             'importKey': r.key,
             'source': 'splitwise',
           }
-      ]);
+      ], source: 'Splitwise');
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Se importaron ${items.length} registros.')));

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../categories.dart';
 import '../data.dart';
 import '../format.dart';
+import '../stats.dart';
 
 /// Paleta categórica validada (claro / oscuro), en orden fijo.
 const _light = [
@@ -59,27 +60,12 @@ class _ChartsScreenState extends State<ChartsScreen> {
   bool _subLevel = false; // false = familias, true = subcategorías
   Category? _family; // si se entró a una familia
   String? _selected; // id de la porción seleccionada
-  Map<String, List<Expense>>? _data;
-  String? _error;
 
   @override
   void initState() {
     super.initState();
     if (widget.initialScope != null) _scope = widget.initialScope!;
     _applyPreset('mes');
-    _load();
-  }
-
-  Future<void> _load() async {
-    try {
-      final out = <String, List<Expense>>{};
-      for (final g in widget.groups) {
-        out[g.id] = await Repo.allExpenses(g.id);
-      }
-      if (mounted) setState(() => _data = out);
-    } catch (e) {
-      if (mounted) setState(() => _error = '$e');
-    }
   }
 
   void _applyPreset(String p) {
@@ -113,21 +99,27 @@ class _ChartsScreenState extends State<ChartsScreen> {
 
   int get _monthCount => (_to.year - _from.year) * 12 + _to.month - _from.month + 1;
 
+  Iterable<Group> get _scoped =>
+      widget.groups.where((g) => _scope == _mine || _scope == g.id);
+
+  /// Totales por mes y categoría, leídos de los totales guardados de cada
+  /// grupo (no lee los gastos uno por uno).
   List<_Item> _items() {
     final out = <_Item>[];
-    for (final g in widget.groups) {
-      if (_scope != _mine && _scope != g.id) continue;
-      for (final e in _data![g.id] ?? const <Expense>[]) {
-        if (e.isPayment) continue;
-        final cat = categoryById(e.category, g.customCategories);
-        final fam = familyOf(cat, g.customCategories);
-        if (e.isIncome) {
-          out.add(_Item(e.date, cat, fam, e.amount, true, e.description, g.name));
-          continue;
+    for (final g in _scoped) {
+      for (final mk in g.stats.months) {
+        final m = monthFromKey(mk);
+        void add(Map<String, int> byCat, bool income) {
+          byCat.forEach((id, v) {
+            if (v == 0) return;
+            final cat = categoryById(id, g.customCategories);
+            out.add(_Item(m, cat, familyOf(cat, g.customCategories), v, income, '', g.name));
+          });
         }
-        // "Mis gastos": solo mi parte. Un grupo: el total del gasto.
-        final v = _scope == _mine ? (e.splits[me.uid] ?? 0) : e.amount;
-        if (v > 0) out.add(_Item(e.date, cat, fam, v, false, e.description, g.name));
+
+        // "Mis gastos": solo mi parte. Un grupo: el total.
+        add(g.stats.byCategory(mk, uid: _scope == _mine ? me.uid : null), false);
+        add(g.stats.income(mk), true);
       }
     }
     return out;
@@ -154,17 +146,10 @@ class _ChartsScreenState extends State<ChartsScreen> {
     final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(title: const Text('Gráficos')),
-      body: _error != null
-          ? Center(child: Text('Error: $_error'))
-          : _data == null
-              ? const Center(child: CircularProgressIndicator())
-              : RefreshIndicator(
-                  onRefresh: _load,
-                  child: ListView(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-                    children: _content(theme),
-                  ),
-                ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+        children: _content(theme),
+      ),
     );
   }
 
@@ -234,7 +219,16 @@ class _ChartsScreenState extends State<ChartsScreen> {
       ..._evolution(theme, all, selected),
       if (selected != null) ...[
         const SizedBox(height: 24),
-        ..._detailList(theme, expenses.where((i) => _matches(i, selected.id)).toList(), selected),
+        _DetailList(
+          key: ValueKey('$_scope-$_from-$_to-${selected.id}-$_subLevel-${_family?.id}'),
+          groups: _scoped.toList(),
+          mine: _scope == _mine,
+          from: _from,
+          to: _to,
+          matches: (cat, fam) => cat.id == selected.id ||
+              (fam.id == selected.id && !_subLevel && _family == null),
+          title: selected.name,
+        ),
       ],
     ];
   }
@@ -616,30 +610,85 @@ class _ChartsScreenState extends State<ChartsScreen> {
     ];
   }
 
-  // ---------- Detalle ----------
-
-  List<Widget> _detailList(ThemeData theme, List<_Item> items, _Slice s) {
-    items.sort((a, b) => b.date.compareTo(a.date));
-    return [
-      Text('Gastos de ${s.name}',
-          style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
-      Text('${items.length} gastos en el período', style: theme.textTheme.bodySmall),
-      for (final i in items.take(40))
-        ListTile(
-          dense: true,
-          contentPadding: EdgeInsets.zero,
-          leading: Icon(i.cat.icon, size: 20),
-          title: Text(i.description, overflow: TextOverflow.ellipsis),
-          subtitle: Text('${shortDate(i.date)} · ${i.group}'),
-          trailing: Text(money(i.amount), style: const TextStyle(fontWeight: FontWeight.w600)),
-        ),
-      if (items.length > 40) Text('... y ${items.length - 40} más', style: theme.textTheme.bodySmall),
-    ];
-  }
-
   String _short(int v) {
     if (v >= 1000000) return '${(v / 1000000).toStringAsFixed(1)}M';
     if (v >= 1000) return '${(v / 1000).round()}k';
     return '$v';
+  }
+}
+
+/// Lista de gastos de la categoría elegida (lee solo el período elegido).
+class _DetailList extends StatefulWidget {
+  final List<Group> groups;
+  final bool mine;
+  final DateTime from;
+  final DateTime to;
+  final bool Function(Category cat, Category fam) matches;
+  final String title;
+  const _DetailList({
+    super.key,
+    required this.groups,
+    required this.mine,
+    required this.from,
+    required this.to,
+    required this.matches,
+    required this.title,
+  });
+  @override
+  State<_DetailList> createState() => _DetailListState();
+}
+
+class _DetailListState extends State<_DetailList> {
+  late final Future<List<(Expense, Group, int)>> _future = _load();
+
+  Future<List<(Expense, Group, int)>> _load() async {
+    final out = <(Expense, Group, int)>[];
+    for (final g in widget.groups) {
+      final list = await Repo.expensesInRange(g.id, widget.from, widget.to);
+      for (final e in list) {
+        if (!e.isExpense) continue;
+        final cat = categoryById(e.category, g.customCategories);
+        if (!widget.matches(cat, familyOf(cat, g.customCategories))) continue;
+        final v = widget.mine ? (e.splits[me.uid] ?? 0) : e.amount;
+        if (v > 0) out.add((e, g, v));
+      }
+    }
+    out.sort((a, b) => b.$1.date.compareTo(a.$1.date));
+    return out;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return FutureBuilder<List<(Expense, Group, int)>>(
+      future: _future,
+      builder: (context, snap) {
+        final items = snap.data;
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Gastos de ${widget.title}',
+              style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+          if (snap.hasError)
+            Text('No se pudo cargar (¿sin conexión?)', style: theme.textTheme.bodySmall)
+          else if (items == null)
+            const Padding(
+                padding: EdgeInsets.all(16),
+                child: Center(child: CircularProgressIndicator()))
+          else ...[
+            Text('${items.length} gastos en el período', style: theme.textTheme.bodySmall),
+            for (final (e, g, v) in items.take(40))
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(categoryById(e.category, g.customCategories).icon, size: 20),
+                title: Text(e.description, overflow: TextOverflow.ellipsis),
+                subtitle: Text('${shortDate(e.date)} · ${g.name}'),
+                trailing: Text(money(v), style: const TextStyle(fontWeight: FontWeight.w600)),
+              ),
+            if (items.length > 40)
+              Text('... y ${items.length - 40} más', style: theme.textTheme.bodySmall),
+          ],
+        ]);
+      },
+    );
   }
 }

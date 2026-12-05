@@ -29,6 +29,15 @@ service cloud.firestore {
       return request.auth.uid in groupData(g).members;
     }
 
+    // Última versión de la app instalada por alguien (para avisar al otro).
+    match /config/app {
+      allow read: if allowed();
+      allow write: if allowed()
+        && request.resource.data.latestBuild is int
+        && (resource == null
+            || request.resource.data.latestBuild > resource.data.latestBuild);
+    }
+
     match /users/{uid} {
       allow read: if allowed();
       allow write: if allowed() && request.auth.uid == uid;
@@ -75,17 +84,44 @@ service cloud.firestore {
       allow delete: if allowed() && request.auth.uid == resource.data.createdBy;
 
       match /expenses/{e} {
+        // Suma de las partes (hasta 3 personas; con más no se verifica).
+        function splitsSumOk(d) {
+          let v = d.splits.values();
+          return v.size() > 3
+            || (v.size() == 0 && d.type == 'income')
+            || (v.size() == 1 && v[0] == d.amount)
+            || (v.size() == 2 && v[0] + v[1] == d.amount)
+            || (v.size() == 3 && v[0] + v[1] + v[2] == d.amount);
+        }
         function validExpense() {
           let d = request.resource.data;
-          let members = groupData(g).members;
-          return d.amount is int && d.amount > 0
-            && d.paidBy in members
+          let grp = groupData(g);
+          return d.type in ['expense', 'payment', 'income']
+            && d.amount is int && d.amount > 0
+            && d.paidBy in grp.members
             && d.splits is map
-            && members.hasAll(d.splits.keys())
-            && d.description is string && d.description.size() <= 200;
+            && grp.members.hasAll(d.splits.keys())
+            && d.description is string && d.description.size() <= 200
+            && (!('notes' in d) || (d.notes is string && d.notes.size() <= 1000))
+            && (d.type != 'income' || grp.get('personal', false) == true)
+            && (d.type != 'payment'
+                || (d.splits.size() == 1 && !(d.paidBy in d.splits.keys())))
+            && splitsSumOk(d);
         }
         allow read, delete: if allowed() && isMember(g);
         allow create, update: if allowed() && isMember(g) && validExpense();
+      }
+
+      // Registro de actividad: solo se agrega, nunca se edita ni borra.
+      match /activity/{a} {
+        allow read: if allowed() && isMember(g);
+        allow create: if allowed() && isMember(g)
+          && request.resource.data.who == request.auth.uid;
+      }
+
+      // Gastos que se repiten cada mes.
+      match /recurring/{r} {
+        allow read, write: if allowed() && isMember(g);
       }
     }
   }

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../categories.dart';
 import '../data.dart';
 import '../format.dart';
+import '../stats.dart';
 import '../theme.dart';
 
 /// Presupuesto mensual por familia de categorías: cuánto llevas y cuánto queda.
@@ -16,39 +17,33 @@ class BudgetScreen extends StatefulWidget {
 
 class _BudgetScreenState extends State<BudgetScreen> {
   DateTime _month = DateTime(DateTime.now().year, DateTime.now().month);
+  late final Stream<Group> _group = Repo.group(widget.groupId);
 
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<Group>(
-      stream: Repo.group(widget.groupId),
-      builder: (context, gs) => StreamBuilder<List<Expense>>(
-        stream: Repo.groupExpenses(widget.groupId),
-        builder: (context, es) {
-          final g = gs.data;
-          final list = es.data;
-          return Scaffold(
-            appBar: AppBar(title: const Text('Presupuesto mensual')),
-            body: g == null || list == null
-                ? const Center(child: CircularProgressIndicator())
-                : _body(context, g, list),
-          );
-        },
-      ),
+      stream: _group,
+      builder: (context, gs) {
+        final g = gs.data;
+        return Scaffold(
+          appBar: AppBar(title: const Text('Presupuesto mensual')),
+          body: g == null
+              ? const Center(child: CircularProgressIndicator())
+              : _body(context, g),
+        );
+      },
     );
   }
 
-  Widget _body(BuildContext context, Group g, List<Expense> list) {
+  Widget _body(BuildContext context, Group g) {
     final theme = Theme.of(context);
     final extra = g.customCategories;
-    // Gastado por familia en el mes (total del grupo).
+    // Gastado por familia en el mes (total del grupo), desde los totales guardados.
     final spent = <String, int>{};
-    for (final e in list) {
-      if (!e.isExpense || e.date.year != _month.year || e.date.month != _month.month) {
-        continue;
-      }
-      final fam = familyOf(categoryById(e.category, extra), extra);
-      spent[fam.id] = (spent[fam.id] ?? 0) + e.amount;
-    }
+    g.stats.byCategory(monthKey(_month)).forEach((cat, v) {
+      final fam = familyOf(categoryById(cat, extra), extra);
+      spent[fam.id] = (spent[fam.id] ?? 0) + v;
+    });
     final fams = allExpenseCategories(extra).where((c) => c.parent == null).toList();
     final withBudget = fams.where((f) => (g.budgets[f.id] ?? 0) > 0).toList();
     final without = fams.where((f) => (g.budgets[f.id] ?? 0) <= 0).toList()

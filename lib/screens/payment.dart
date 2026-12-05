@@ -108,5 +108,5 @@ Future<void> showPaymentDetail(BuildContext context, Group g, Expense e) async {
       ],
     ),
   );
-  if (del == true) Repo.deleteExpense(g.id, e.id);
+  if (del == true) Repo.deleteExpense(g.id, e);
 }

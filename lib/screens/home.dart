@@ -1,14 +1,20 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../data.dart';
 import '../excel_io.dart';
 import '../format.dart';
-import '../logic.dart';
+import '../group_style.dart';
+import '../stats.dart';
 import '../theme.dart';
+import 'activity.dart';
 import 'charts.dart';
 import 'group.dart';
 import 'login.dart';
+
+const releasesUrl = 'https://github.com/JuanPaillaguala/App-gastos/releases/latest';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -18,11 +24,40 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   int _tab = 0;
+  late final Stream<List<Group>> _groups = Repo.myGroups();
+  final _hub = ActivityHub();
+  final _maintained = <String>{};
+  int? _myBuild;
+  int? _latestBuild;
+  String _version = '';
 
   @override
   void initState() {
     super.initState();
+    Repo.saveProfile().ignore(); // una vez por sesión
     _maybeAskTheme();
+    _checkVersion();
+  }
+
+  @override
+  void dispose() {
+    _hub.dispose();
+    super.dispose();
+  }
+
+  Future<void> _checkVersion() async {
+    try {
+      final info = await PackageInfo.fromPlatform();
+      final mine = int.tryParse(info.buildNumber) ?? 0;
+      final latest = await Repo.checkLatestBuild(mine);
+      if (mounted) {
+        setState(() {
+          _myBuild = mine;
+          _latestBuild = latest;
+          _version = '${info.version} (${info.buildNumber})';
+        });
+      }
+    } catch (_) {}
   }
 
   /// La primera vez, cada persona elige su color.
@@ -36,29 +71,75 @@ class _HomeScreenState extends State<HomeScreen> {
     } catch (_) {}
   }
 
+  /// Una vez por sesión y grupo: calcula totales si faltan y crea recurrentes.
+  void _maintain(List<Group> groups) {
+    for (final g in groups) {
+      if (!_maintained.add(g.id)) continue;
+      () async {
+        try {
+          if (g.statsVersion < statsVersion) await Repo.rebuildStats(g.id);
+          await Repo.runRecurring(g.id);
+        } catch (_) {}
+      }();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<List<Group>>(
-      stream: Repo.myGroups(),
+      stream: _groups,
       builder: (context, snap) {
         final groups = snap.data;
+        if (groups != null) {
+          _hub.setGroups(groups);
+          _maintain(groups);
+        }
+        final update = _latestBuild != null && _myBuild != null && _latestBuild! > _myBuild!;
         final pages = [
-          _GroupsTab(groups: groups, error: snap.error),
+          _GroupsTab(groups: groups, error: snap.error, update: update),
+          ActivityScreen(hub: _hub),
           groups == null
               ? const Center(child: CircularProgressIndicator())
-              : ChartsScreen(key: ValueKey(groups.length), groups: groups),
-          _AccountTab(groups: groups),
+              : ChartsScreen(groups: groups),
+          _AccountTab(groups: groups, version: _version, update: update),
         ];
         return Scaffold(
           body: IndexedStack(index: _tab, children: pages),
-          bottomNavigationBar: NavigationBar(
-            selectedIndex: _tab,
-            onDestinationSelected: (i) => setState(() => _tab = i),
-            destinations: const [
-              NavigationDestination(icon: Icon(Icons.groups_outlined), selectedIcon: Icon(Icons.groups), label: 'Grupos'),
-              NavigationDestination(icon: Icon(Icons.pie_chart_outline), selectedIcon: Icon(Icons.pie_chart), label: 'Gráficos'),
-              NavigationDestination(icon: Icon(Icons.person_outline), selectedIcon: Icon(Icons.person), label: 'Cuenta'),
-            ],
+          bottomNavigationBar: ListenableBuilder(
+            listenable: _hub,
+            builder: (context, _) {
+              final unread = _hub.unread;
+              return NavigationBar(
+                selectedIndex: _tab,
+                onDestinationSelected: (i) {
+                  setState(() => _tab = i);
+                  if (i == 1 && unread > 0) {
+                    // Al mirar la actividad, queda como leída.
+                    Future.delayed(const Duration(seconds: 2), Repo.markActivitySeen);
+                  }
+                },
+                destinations: [
+                  const NavigationDestination(
+                      icon: Icon(Icons.groups_outlined), selectedIcon: Icon(Icons.groups), label: 'Grupos'),
+                  NavigationDestination(
+                    icon: Badge(
+                      isLabelVisible: unread > 0,
+                      label: Text('$unread'),
+                      child: const Icon(Icons.notifications_none),
+                    ),
+                    selectedIcon: const Icon(Icons.notifications),
+                    label: 'Actividad',
+                  ),
+                  const NavigationDestination(
+                      icon: Icon(Icons.pie_chart_outline), selectedIcon: Icon(Icons.pie_chart), label: 'Gráficos'),
+                  NavigationDestination(
+                    icon: Badge(isLabelVisible: update, child: const Icon(Icons.person_outline)),
+                    selectedIcon: const Icon(Icons.person),
+                    label: 'Cuenta',
+                  ),
+                ],
+              );
+            },
           ),
         );
       },
@@ -66,9 +147,14 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
+Future<void> openReleases() =>
+    launchUrl(Uri.parse(releasesUrl), mode: LaunchMode.externalApplication);
+
 class _AccountTab extends StatelessWidget {
   final List<Group>? groups;
-  const _AccountTab({required this.groups});
+  final String version;
+  final bool update;
+  const _AccountTab({required this.groups, required this.version, required this.update});
 
   @override
   Widget build(BuildContext context) {
@@ -111,6 +197,12 @@ class _AccountTab extends StatelessWidget {
                 },
         ),
         ListTile(
+          leading: Badge(isLabelVisible: update, child: const Icon(Icons.system_update)),
+          title: Text(update ? 'Hay una versión nueva' : 'Versión de la app'),
+          subtitle: Text(update ? 'Toca para descargarla' : version),
+          onTap: openReleases,
+        ),
+        ListTile(
           leading: const Icon(Icons.logout),
           title: const Text('Cerrar sesión'),
           onTap: signOut,
@@ -123,7 +215,8 @@ class _AccountTab extends StatelessWidget {
 class _GroupsTab extends StatelessWidget {
   final List<Group>? groups;
   final Object? error;
-  const _GroupsTab({required this.groups, this.error});
+  final bool update;
+  const _GroupsTab({required this.groups, this.error, required this.update});
 
   @override
   Widget build(BuildContext context) {
@@ -141,6 +234,17 @@ class _GroupsTab extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.only(bottom: 96),
         children: [
+          if (update)
+            Card(
+              margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+              color: Theme.of(context).colorScheme.tertiaryContainer,
+              child: ListTile(
+                leading: const Icon(Icons.system_update),
+                title: const Text('Hay una versión nueva de la app'),
+                subtitle: const Text('Toca para descargarla e instalarla encima'),
+                onTap: openReleases,
+              ),
+            ),
           const _Invites(),
           if (error != null)
             Padding(
@@ -152,8 +256,10 @@ class _GroupsTab extends StatelessWidget {
               padding: EdgeInsets.all(48),
               child: Center(child: CircularProgressIndicator()),
             )
-          else
+          else ...[
+            _HomeSummary(groups),
             ..._sections(context, groups),
+          ],
         ],
       ),
     );
@@ -171,6 +277,14 @@ class _GroupsTab extends StatelessWidget {
           ]),
         );
     return [
+      header('Compartidos', 'Visibles para los miembros de cada grupo'),
+      if (shared.isEmpty)
+        const Padding(
+          padding: EdgeInsets.all(16),
+          child: Text('Aún no tienes grupos compartidos. Crea uno (por ejemplo '
+              '"Casa") e invita a tu pareja con su correo de Google.'),
+        ),
+      for (final g in shared) _GroupTile(g),
       header('Personal', 'Solo tú lo ves'),
       if (personal.isEmpty)
         ListTile(
@@ -184,14 +298,6 @@ class _GroupsTab extends StatelessWidget {
           },
         ),
       for (final g in personal) _GroupTile(g),
-      header('Compartidos', 'Visibles para los miembros de cada grupo'),
-      if (shared.isEmpty)
-        const Padding(
-          padding: EdgeInsets.all(16),
-          child: Text('Aún no tienes grupos compartidos. Crea uno (por ejemplo '
-              '"Casa") e invita a tu pareja con su correo de Google.'),
-        ),
-      for (final g in shared) _GroupTile(g),
     ];
   }
 
@@ -199,6 +305,8 @@ class _GroupsTab extends StatelessWidget {
     final name = TextEditingController();
     final email = TextEditingController();
     var personal = false;
+    String? icon;
+    int? color;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -220,6 +328,19 @@ class _GroupsTab extends StatelessWidget {
               textCapitalization: TextCapitalization.sentences,
               decoration: InputDecoration(
                   labelText: personal ? 'Nombre (ej: Mis finanzas)' : 'Nombre (ej: Casa)'),
+            ),
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                icon: Icon(groupIcons[icon] ?? (personal ? Icons.lock_outline : Icons.favorite),
+                    color: color == null ? null : Color(color!)),
+                label: const Text('Ícono y color'),
+                onPressed: () async {
+                  final r = await pickGroupStyle(ctx, icon: icon, color: color);
+                  if (r != null) setState(() => (icon, color) = r);
+                },
+              ),
             ),
             if (!personal) ...[
               const SizedBox(height: 12),
@@ -249,13 +370,66 @@ class _GroupsTab extends StatelessWidget {
     if (ok == true && name.text.trim().isNotEmpty) {
       final e = email.text.trim();
       final id = personal
-          ? Repo.createPersonal(name: name.text.trim())
-          : Repo.createGroup(name.text.trim(), [if (e.contains('@')) e]);
+          ? Repo.createPersonal(name: name.text.trim(), icon: icon, color: color)
+          : Repo.createGroup(name.text.trim(), [if (e.contains('@')) e],
+              icon: icon, color: color);
       if (context.mounted) {
         Navigator.push(context,
             MaterialPageRoute(builder: (_) => GroupScreen(groupId: id)));
       }
     }
+  }
+}
+
+/// Resumen arriba en el inicio: saldo total y gasto del mes.
+class _HomeSummary extends StatelessWidget {
+  final List<Group> groups;
+  const _HomeSummary(this.groups);
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final net = groups
+        .where((g) => !g.personal)
+        .fold(0, (a, g) => a + (g.balances[me.uid] ?? 0));
+    final mk = monthKey(DateTime.now());
+    final month = groups.fold(0, (a, g) => a + g.stats.total(mk, uid: me.uid));
+    final prevMk = monthKey(DateTime(DateTime.now().year, DateTime.now().month - 1));
+    final prev = groups.fold(0, (a, g) => a + g.stats.total(prevMk, uid: me.uid));
+    return Card(
+      margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+      color: scheme.primaryContainer,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Row(children: [
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(net == 0 ? 'Estás al día' : (net > 0 ? 'En total te deben' : 'En total debes'),
+                  style: theme.textTheme.labelLarge?.copyWith(color: scheme.onPrimaryContainer)),
+              if (net != 0)
+                Text(money(net.abs()),
+                    style: theme.textTheme.headlineSmall?.copyWith(
+                        fontWeight: FontWeight.bold, color: scheme.onPrimaryContainer)),
+            ]),
+          ),
+          Container(width: 1, height: 44, color: scheme.onPrimaryContainer.withValues(alpha: 0.2)),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Tus gastos de ${monthTitle(DateTime.now()).split(' ').first.toLowerCase()}',
+                  style: theme.textTheme.labelLarge?.copyWith(color: scheme.onPrimaryContainer)),
+              Text(money(month),
+                  style: theme.textTheme.headlineSmall?.copyWith(
+                      fontWeight: FontWeight.bold, color: scheme.onPrimaryContainer)),
+              if (prev > 0)
+                Text('Mes pasado: ${money(prev)}',
+                    style: theme.textTheme.bodySmall?.copyWith(color: scheme.onPrimaryContainer)),
+            ]),
+          ),
+        ]),
+      ),
+    );
   }
 }
 
@@ -299,73 +473,54 @@ class _GroupTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return StreamBuilder<List<Expense>>(
-      stream: Repo.groupExpenses(g.id),
-      builder: (context, snap) {
-        final scheme = Theme.of(context).colorScheme;
-        final list = snap.data ?? const <Expense>[];
-        Widget trailing = const SizedBox.shrink();
-        String subtitle;
-        if (g.personal) {
-          final now = DateTime.now();
-          final month = list.where(
-              (e) => e.date.year == now.year && e.date.month == now.month);
-          final spent = month.where((e) => e.isExpense).fold(0, (a, e) => a + e.amount);
-          subtitle = 'Personal · solo tú';
-          if (snap.hasData) {
-            trailing = Column(
+    final theme = Theme.of(context);
+    final scheme = groupScheme(context, g);
+    Widget trailing;
+    String subtitle;
+    if (g.personal) {
+      final spent = g.stats.total(monthKey(DateTime.now()));
+      subtitle = 'Personal · solo tú';
+      trailing = Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Text('gastos del mes', style: theme.textTheme.labelSmall),
+          Text(money(spent), style: const TextStyle(fontWeight: FontWeight.bold)),
+        ],
+      );
+    } else {
+      subtitle = g.members.map((u) => g.nameOf(u)).join(', ');
+      final mine = g.balances[me.uid] ?? 0;
+      trailing = mine == 0
+          ? const Text('al día')
+          : Column(
               mainAxisAlignment: MainAxisAlignment.center,
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                Text('gastos del mes', style: Theme.of(context).textTheme.labelSmall),
-                Text(money(spent), style: const TextStyle(fontWeight: FontWeight.bold)),
+                Text(mine > 0 ? 'te deben' : 'debes', style: theme.textTheme.labelSmall),
+                Text(money(mine.abs()),
+                    style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: mine > 0 ? positiveColor(context) : negativeColor(context))),
               ],
             );
-          }
-        } else {
-          subtitle = g.members.map((u) => g.nameOf(u)).join(', ');
-          final mine = netBalances(list.map((e) => e.raw))[me.uid] ?? 0;
-          if (snap.hasData) {
-            trailing = mine == 0
-                ? const Text('al día')
-                : Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Text(mine > 0 ? 'te deben' : 'debes',
-                          style: Theme.of(context).textTheme.labelSmall),
-                      Text(money(mine.abs()),
-                          style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              color: mine > 0 ? positiveColor(context) : negativeColor(context))),
-                    ],
-                  );
-          }
-        }
-        return ListTile(
-          leading: Container(
-            width: 48,
-            height: 48,
-            decoration: BoxDecoration(
-              color: g.personal ? scheme.secondaryContainer : scheme.primaryContainer,
-              borderRadius: BorderRadius.circular(14),
-            ),
-            alignment: Alignment.center,
-            child: g.personal
-                ? Icon(Icons.lock_outline, color: scheme.onSecondaryContainer)
-                : Text(g.name.isEmpty ? '?' : g.name[0].toUpperCase(),
-                    style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w700,
-                        color: scheme.onPrimaryContainer)),
-          ),
-          title: Text(g.name),
-          subtitle: Text(subtitle),
-          trailing: trailing,
-          onTap: () => Navigator.push(context,
-              MaterialPageRoute(builder: (_) => GroupScreen(groupId: g.id))),
-        );
-      },
+    }
+    return ListTile(
+      leading: Container(
+        width: 48,
+        height: 48,
+        decoration: BoxDecoration(
+          color: scheme.primaryContainer,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        alignment: Alignment.center,
+        child: Icon(groupIcon(g), color: scheme.onPrimaryContainer),
+      ),
+      title: Text(g.name),
+      subtitle: Text(subtitle),
+      trailing: trailing,
+      onTap: () => Navigator.push(
+          context, MaterialPageRoute(builder: (_) => GroupScreen(groupId: g.id))),
     );
   }
 }
