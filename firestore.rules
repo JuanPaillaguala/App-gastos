@@ -1,0 +1,86 @@
+rules_version = '2';
+
+// Reglas de seguridad de la app de gastos.
+// Pégalas en Firebase Console > Firestore Database > Reglas > Publicar.
+// IMPORTANTE: reemplaza los correos de la lista por los de ustedes (en minúsculas).
+service cloud.firestore {
+  match /databases/{db}/documents {
+
+    // Solo estas cuentas de Google pueden usar la base de datos.
+    function allowedEmails() {
+      return ['CORREO_1@gmail.com', 'CORREO_2@gmail.com'];
+    }
+
+    function signedIn() {
+      return request.auth != null;
+    }
+    function email() {
+      return request.auth.token.email.lower();
+    }
+    function allowed() {
+      return signedIn()
+        && request.auth.token.email_verified == true
+        && email() in allowedEmails();
+    }
+    function groupData(g) {
+      return get(/databases/$(db)/documents/groups/$(g)).data;
+    }
+    function isMember(g) {
+      return request.auth.uid in groupData(g).members;
+    }
+
+    match /users/{uid} {
+      allow read: if allowed();
+      allow write: if allowed() && request.auth.uid == uid;
+    }
+
+    match /groups/{g} {
+      allow read: if allowed()
+        && (request.auth.uid in resource.data.members
+            || email() in resource.data.invites);
+
+      allow create: if allowed()
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.members == [request.auth.uid];
+
+      allow update: if allowed() && (
+        // Un miembro puede cambiar nombre e invitaciones, pero no la lista de miembros.
+        (request.auth.uid in resource.data.members
+          && request.resource.data.members == resource.data.members
+          && request.resource.data.createdBy == resource.data.createdBy)
+        ||
+        // Un invitado solo puede agregarse a sí mismo y quitar su invitación.
+        (email() in resource.data.invites
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['members', 'invites', 'memberInfo'])
+          && request.resource.data.members.toSet()
+               .difference(resource.data.members.toSet()).hasOnly([request.auth.uid])
+          && resource.data.members.toSet()
+               .difference(request.resource.data.members.toSet()).size() == 0
+          && !(email() in request.resource.data.invites))
+        ||
+        // Un invitado puede rechazar (solo quitar su correo).
+        (email() in resource.data.invites
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['invites'])
+          && request.resource.data.invites.toSet()
+               == resource.data.invites.toSet().difference([email()].toSet()))
+      );
+
+      allow delete: if allowed() && request.auth.uid == resource.data.createdBy;
+
+      match /expenses/{e} {
+        function validExpense() {
+          let d = request.resource.data;
+          let members = groupData(g).members;
+          return d.amount is int && d.amount > 0
+            && d.paidBy in members
+            && d.splits is map
+            && members.hasAll(d.splits.keys())
+            && d.description is string && d.description.size() <= 200;
+        }
+        allow read, delete: if allowed() && isMember(g);
+        allow create, update: if allowed() && isMember(g) && validExpense();
+      }
+    }
+  }
+}
