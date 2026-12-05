@@ -46,9 +46,9 @@ class GroupScreen extends StatelessWidget {
                               builder: (_) => GroupSettingsScreen(groupId))),
                     ),
                   ],
-                  bottom: const TabBar(tabs: [
-                    Tab(text: 'Gastos'),
-                    Tab(text: 'Saldos'),
+                  bottom: TabBar(tabs: [
+                    Tab(text: g.personal ? 'Movimientos' : 'Gastos'),
+                    Tab(text: g.personal ? 'Resumen' : 'Saldos'),
                   ]),
                 ),
                 floatingActionButton: FloatingActionButton.extended(
@@ -57,7 +57,7 @@ class GroupScreen extends StatelessWidget {
                       MaterialPageRoute(
                           builder: (_) => ExpenseFormScreen(group: g))),
                   icon: const Icon(Icons.add),
-                  label: const Text('Gasto'),
+                  label: Text(g.personal ? 'Movimiento' : 'Gasto'),
                 ),
                 body: es.hasError
                     ? Center(child: Text('Error: ${es.error}'))
@@ -65,7 +65,9 @@ class GroupScreen extends StatelessWidget {
                         ? const Center(child: CircularProgressIndicator())
                         : TabBarView(children: [
                             _ExpenseList(g, expenses),
-                            _Balances(g, expenses),
+                            g.personal
+                                ? _PersonalSummary(expenses)
+                                : _Balances(g, expenses),
                           ]),
               ),
             );
@@ -127,6 +129,22 @@ class _ExpenseTile extends StatelessWidget {
         onTap: () => showPaymentDetail(context, g, e),
       );
     }
+    final cat = categoryById(e.category, g.customCategories);
+    if (g.personal) {
+      return ListTile(
+        leading: CircleAvatar(child: Icon(cat.icon, size: 20)),
+        title: Text(e.description),
+        subtitle: Text('${cat.name} · ${shortDate(e.date)}'),
+        trailing: Text('${e.isIncome ? '+' : '-'}${money(e.amount)}',
+            style: TextStyle(
+                fontWeight: FontWeight.w600,
+                color: e.isIncome ? Colors.green.shade700 : null)),
+        onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(
+                builder: (_) => ExpenseFormScreen(group: g, expense: e))),
+      );
+    }
     final myShare = e.splits[me.uid] ?? 0;
     final iPaid = e.paidBy == me.uid;
     final myEffect = (iPaid ? e.amount : 0) - myShare;
@@ -144,7 +162,6 @@ class _ExpenseTile extends StatelessWidget {
     } else {
       note = 'no participas';
     }
-    final cat = categoryById(e.category);
     return ListTile(
       leading: CircleAvatar(child: Icon(cat.icon, size: 20)),
       title: Text(e.description),
@@ -235,4 +252,60 @@ class _Balances extends StatelessWidget {
       ),
     ]);
   }
+}
+
+/// Resumen de finanzas personales: ingresos, gastos y ahorro por mes.
+class _PersonalSummary extends StatelessWidget {
+  final List<Expense> expenses;
+  const _PersonalSummary(this.expenses);
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final months = <DateTime, (int, int)>{};
+    for (final e in expenses) {
+      final k = DateTime(e.date.year, e.date.month);
+      final (inc, exp) = months[k] ?? (0, 0);
+      months[k] = e.isIncome ? (inc + e.amount, exp) : (inc, exp + e.amount);
+    }
+    final keys = months.keys.toList()..sort((a, b) => b.compareTo(a));
+    if (keys.isEmpty) {
+      return const Center(
+          child: Text('Agrega ingresos y gastos para ver tu resumen.'));
+    }
+    return ListView(padding: const EdgeInsets.all(16), children: [
+      Text('Solo tú puedes ver este espacio.', style: theme.textTheme.bodySmall),
+      const SizedBox(height: 8),
+      for (final k in keys)
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(monthTitle(k), style: theme.textTheme.titleMedium),
+              const SizedBox(height: 8),
+              _row('Ingresos', months[k]!.$1, Colors.green.shade700),
+              _row('Gastos', -months[k]!.$2, null),
+              const Divider(),
+              _row(months[k]!.$1 - months[k]!.$2 >= 0 ? 'Ahorro' : 'Déficit',
+                  months[k]!.$1 - months[k]!.$2,
+                  months[k]!.$1 - months[k]!.$2 >= 0
+                      ? Colors.green.shade700
+                      : theme.colorScheme.error,
+                  bold: true),
+            ]),
+          ),
+        ),
+      const SizedBox(height: 96),
+    ]);
+  }
+
+  Widget _row(String label, int v, Color? color, {bool bold = false}) => Row(
+        children: [
+          Expanded(child: Text(label)),
+          Text('${v < 0 ? '-' : ''}${money(v.abs())}',
+              style: TextStyle(
+                  color: color,
+                  fontWeight: bold ? FontWeight.bold : FontWeight.normal)),
+        ],
+      );
 }

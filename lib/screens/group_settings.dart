@@ -1,7 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../backup.dart';
 import '../data.dart';
+import '../excel_io.dart';
+import 'categories_screen.dart';
+import 'excel_import.dart';
 import 'import_splitwise.dart';
 
 class GroupSettingsScreen extends StatelessWidget {
@@ -20,8 +22,12 @@ class GroupSettingsScreen extends StatelessWidget {
               body: const Center(child: CircularProgressIndicator()));
         }
         final theme = Theme.of(context);
+        Widget header(String t) => Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: Text(t, style: theme.textTheme.titleSmall),
+            );
         return Scaffold(
-          appBar: AppBar(title: const Text('Grupo')),
+          appBar: AppBar(title: Text(g.personal ? 'Mis finanzas' : 'Grupo')),
           body: ListView(children: [
             ListTile(
               leading: const Icon(Icons.edit),
@@ -29,62 +35,78 @@ class GroupSettingsScreen extends StatelessWidget {
               subtitle: const Text('Cambiar nombre'),
               onTap: () => _rename(context, g),
             ),
-            const Divider(),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-              child: Text('Miembros', style: theme.textTheme.titleSmall),
+            ListTile(
+              leading: const Icon(Icons.category),
+              title: const Text('Categorías'),
+              subtitle: Text(g.customCategories.isEmpty
+                  ? 'Crear categorías propias'
+                  : '${g.customCategories.length} propias'),
+              onTap: () => Navigator.push(context,
+                  MaterialPageRoute(builder: (_) => CategoriesScreen(g.id))),
             ),
-            for (final u in g.members)
-              ListTile(
-                leading: const Icon(Icons.person),
-                title: Text(g.info[u]?.name ?? u),
-                subtitle: Text(g.info[u]?.email ?? ''),
+            if (!g.personal) ...[
+              const Divider(),
+              header('Miembros'),
+              for (final u in g.members)
+                ListTile(
+                  leading: const Icon(Icons.person),
+                  title: Text(g.info[u]?.name ?? u),
+                  subtitle: Text(g.info[u]?.email ?? ''),
+                ),
+              const Divider(),
+              header('Invitaciones pendientes'),
+              if (g.invites.isEmpty) const ListTile(title: Text('Ninguna')),
+              for (final e in g.invites)
+                ListTile(
+                  leading: const Icon(Icons.mail_outline),
+                  title: Text(e),
+                  subtitle: const Text('Verá la invitación al entrar a la app'),
+                  trailing: IconButton(
+                      icon: const Icon(Icons.close),
+                      onPressed: () => Repo.removeInvite(g.id, e)),
+                ),
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: FilledButton.tonalIcon(
+                  onPressed: () => _invite(context, g),
+                  icon: const Icon(Icons.person_add),
+                  label: const Text('Invitar por correo'),
+                ),
               ),
+            ],
             const Divider(),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-              child: Text('Invitaciones pendientes',
-                  style: theme.textTheme.titleSmall),
-            ),
-            if (g.invites.isEmpty)
-              const ListTile(title: Text('Ninguna')),
-            for (final e in g.invites)
-              ListTile(
-                leading: const Icon(Icons.mail_outline),
-                title: Text(e),
-                subtitle: const Text('Verá la invitación al entrar a la app'),
-                trailing: IconButton(
-                    icon: const Icon(Icons.close),
-                    onPressed: () => Repo.removeInvite(g.id, e)),
-              ),
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: FilledButton.tonalIcon(
-                onPressed: () => _invite(context, g),
-                icon: const Icon(Icons.person_add),
-                label: const Text('Invitar por correo'),
-              ),
-            ),
-            const Divider(),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-              child: Text('Datos', style: theme.textTheme.titleSmall),
+            header('Excel'),
+            ListTile(
+              leading: const Icon(Icons.description),
+              title: const Text('Descargar plantilla Excel'),
+              subtitle: const Text('Con el formato para cargar gastos'),
+              onTap: () => _run(context, () => shareTemplate(g)),
             ),
             ListTile(
               leading: const Icon(Icons.upload_file),
-              title: const Text('Importar desde Splitwise'),
-              subtitle: const Text('Archivo CSV exportado de un grupo'),
-              onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                      builder: (_) => ImportSplitwiseScreen(group: g))),
+              title: const Text('Cargar gastos desde Excel'),
+              onTap: () => Navigator.push(context,
+                  MaterialPageRoute(builder: (_) => ExcelImportScreen(group: g))),
             ),
             ListTile(
               leading: const Icon(Icons.save_alt),
-              title: const Text('Exportar respaldo de este grupo'),
-              subtitle: const Text('CSV para guardar en Drive, correo, etc.'),
-              onTap: () => _export(context, [g]),
+              title: const Text('Descargar en Excel'),
+              subtitle: const Text('Todos los movimientos (sirve de respaldo)'),
+              onTap: () => _run(context, () => shareExport([g])),
             ),
+            if (!g.personal) ...[
+              const Divider(),
+              header('Splitwise'),
+              ListTile(
+                leading: const Icon(Icons.swap_horiz),
+                title: const Text('Importar desde Splitwise'),
+                subtitle: const Text('Archivo CSV exportado de un grupo'),
+                onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                        builder: (_) => ImportSplitwiseScreen(group: g))),
+              ),
+            ],
             const SizedBox(height: 24),
           ]),
         );
@@ -92,20 +114,20 @@ class GroupSettingsScreen extends StatelessWidget {
     );
   }
 
-  Future<void> _export(BuildContext context, List<Group> groups) async {
+  Future<void> _run(BuildContext context, Future<void> Function() f) async {
     try {
-      await exportBackup(groups);
+      await f();
     } catch (e) {
       if (context.mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('No se pudo exportar: $e')));
+            .showSnackBar(SnackBar(content: Text('No se pudo: $e')));
       }
     }
   }
 
   Future<void> _rename(BuildContext context, Group g) async {
     final c = TextEditingController(text: g.name);
-    final ok = await _ask(context, 'Nombre del grupo', c);
+    final ok = await _ask(context, 'Nombre', c);
     if (ok && c.text.trim().isNotEmpty) Repo.renameGroup(g.id, c.text.trim());
   }
 

@@ -41,13 +41,19 @@ service cloud.firestore {
 
       allow create: if allowed()
         && request.resource.data.createdBy == request.auth.uid
-        && request.resource.data.members == [request.auth.uid];
+        && request.resource.data.members == [request.auth.uid]
+        // Un grupo personal no puede tener invitaciones.
+        && (request.resource.data.get('personal', false) != true
+            || request.resource.data.invites.size() == 0);
 
       allow update: if allowed() && (
         // Un miembro puede cambiar nombre e invitaciones, pero no la lista de miembros.
         (request.auth.uid in resource.data.members
           && request.resource.data.members == resource.data.members
-          && request.resource.data.createdBy == resource.data.createdBy)
+          && request.resource.data.createdBy == resource.data.createdBy
+          && request.resource.data.get('personal', false) == resource.data.get('personal', false)
+          && (resource.data.get('personal', false) != true
+              || request.resource.data.invites.size() == 0))
         ||
         // Un invitado solo puede agregarse a sí mismo y quitar su invitación.
         (email() in resource.data.invites

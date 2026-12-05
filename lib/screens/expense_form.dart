@@ -6,6 +6,7 @@ import '../categories.dart';
 import '../data.dart';
 import '../format.dart';
 import '../logic.dart';
+import 'categories_screen.dart';
 
 enum SplitMode { equal, percent, exact }
 
@@ -26,11 +27,18 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
   late String _paidBy;
   SplitMode _mode = SplitMode.equal;
   late Set<String> _included; // para modo igual
+  bool _income = false; // solo finanzas personales
+  final _extraCats = <Category>[]; // categorías creadas en esta pantalla
   final _pct = <String, TextEditingController>{};
   final _exact = <String, TextEditingController>{};
 
   Group get g => widget.group;
   List<String> get people => g.members;
+  bool get personal => g.personal;
+
+  List<Category> get _cats => _income
+      ? incomeCategories
+      : [...categories, ...g.customCategories, ..._extraCats];
 
   @override
   void initState() {
@@ -47,6 +55,7 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
       _included = people.toSet();
       _setEqualPercents();
     } else {
+      _income = e.isIncome;
       _desc.text = e.description;
       _amount.text = thousands(e.amount);
       _date = e.date;
@@ -130,7 +139,11 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
   }
 
   void _save() {
-    final (splits, err) = _computeSplits();
+    var (splits, err) = _computeSplits();
+    if (personal && _total > 0) {
+      splits = _income ? <String, int>{} : {me.uid: _total};
+      err = null;
+    }
     if (_desc.text.trim().isEmpty) {
       _snack('Escribe una descripción');
       return;
@@ -140,17 +153,19 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
       return;
     }
     Repo.saveExpense(g.id, widget.expense?.id, {
-      'type': 'expense',
+      'type': _income ? 'income' : 'expense',
       'description': _desc.text.trim(),
       'amount': _total,
       'currency': g.currency,
-      'paidBy': _paidBy,
+      'paidBy': personal ? me.uid : _paidBy,
       'splits': splits,
       'splitMode': _mode.name,
       'percents': _mode == SplitMode.percent
           ? {for (final u in people) if (_pctOf(u) > 0) u: _pctOf(u)}
           : <String, double>{},
-      'category': _category,
+      'category': _cats.any((c) => c.id == _category)
+          ? _category
+          : (_income ? 'otros_ingresos' : 'otros'),
       'date': Timestamp.fromDate(
           DateTime(_date.year, _date.month, _date.day, 12)),
     });
@@ -189,7 +204,9 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
     final others = people.where((u) => u != _paidBy).toList();
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.expense == null ? 'Nuevo gasto' : 'Editar gasto'),
+        title: Text(widget.expense == null
+            ? (personal ? 'Nuevo movimiento' : 'Nuevo gasto')
+            : 'Editar'),
         actions: [
           if (widget.expense != null)
             IconButton(
@@ -208,6 +225,20 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
         ),
       ),
       body: ListView(padding: const EdgeInsets.all(16), children: [
+        if (personal) ...[
+          SegmentedButton<bool>(
+            segments: const [
+              ButtonSegment(value: false, label: Text('Gasto'), icon: Icon(Icons.remove_circle_outline)),
+              ButtonSegment(value: true, label: Text('Ingreso'), icon: Icon(Icons.add_circle_outline)),
+            ],
+            selected: {_income},
+            onSelectionChanged: (v) => setState(() {
+              _income = v.first;
+              _category = _income ? 'sueldo' : 'supermercado';
+            }),
+          ),
+          const SizedBox(height: 12),
+        ],
         TextField(
           controller: _desc,
           textCapitalization: TextCapitalization.sentences,
@@ -236,12 +267,13 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
           const SizedBox(width: 8),
           Expanded(
             child: DropdownButtonFormField<String>(
-              initialValue: _category,
+              key: ValueKey('cat-$_income-${_extraCats.length}'),
+              initialValue: _cats.any((c) => c.id == _category) ? _category : _cats.last.id,
               isExpanded: true,
               decoration: const InputDecoration(
                   labelText: 'Categoría', border: OutlineInputBorder(), isDense: true),
               items: [
-                for (final c in categories)
+                for (final c in _cats)
                   DropdownMenuItem(
                       value: c.id,
                       child: Row(children: [
@@ -249,11 +281,40 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
                         const SizedBox(width: 8),
                         Flexible(child: Text(c.name, overflow: TextOverflow.ellipsis)),
                       ])),
+                if (!_income)
+                  const DropdownMenuItem(
+                      value: '__new__',
+                      child: Row(children: [
+                        Icon(Icons.add, size: 18),
+                        SizedBox(width: 8),
+                        Text('Nueva categoría...'),
+                      ])),
               ],
-              onChanged: (v) => setState(() => _category = v!),
+              onChanged: (v) async {
+                if (v == '__new__') {
+                  final c = await showNewCategoryDialog(context, g);
+                  setState(() {
+                    if (c != null) {
+                      _extraCats.add(c);
+                      _category = c.id;
+                    }
+                  });
+                } else {
+                  setState(() => _category = v!);
+                }
+              },
             ),
           ),
         ]),
+        if (!personal) ..._sharedSection(theme, preview, err, others),
+        const SizedBox(height: 24),
+      ]),
+    );
+  }
+
+  List<Widget> _sharedSection(ThemeData theme, Map<String, int>? preview,
+      String? err, List<String> others) {
+    return [
         const SizedBox(height: 12),
         DropdownButtonFormField<String>(
           initialValue: _paidBy,
@@ -304,9 +365,7 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
         if (preview != null && preview.length == 1 && preview.containsKey(_paidBy))
           Text('Gasto personal: no genera deuda, pero cuenta en los resúmenes.',
               style: theme.textTheme.bodySmall),
-        const SizedBox(height: 24),
-      ]),
-    );
+    ];
   }
 
   Widget _splitRow(String u, Map<String, int>? preview) {

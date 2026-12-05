@@ -13,7 +13,13 @@ Flutter + Firebase (Auth con Google y Firestore), todo en el plan gratuito.
 ## Paso 2
 - Registrar pagos para saldar ("Saldar" en la pestaña Saldos).
 - Importar el CSV exportado de Splitwise (Grupo > engranaje > Importar). Reproduce el saldo exacto y no duplica si se importa dos veces.
-- Exportar respaldo CSV (menú de inicio o configuración del grupo).
+- Exportar respaldo (ahora en Excel, menú de inicio o configuración del grupo).
+
+## Mejoras (versión 0.3)
+- Categorías nuevas (suscripciones, servicios de casa, belleza...) y categorías propias por grupo.
+- Grupos personales: solo los ve su dueño; permiten ingresos y gastos, con resumen mensual de ahorro.
+- Gráficos: por categoría (mes o 12 meses), gastos por mes, comparación con el mes anterior. "Mis gastos" suma solo mi parte de cada grupo.
+- Excel: plantilla, carga de gastos (con validación y sin duplicados) y descarga de todo (sirve de respaldo).
 
 ## Hoja de ruta
 1. Base (este paso).

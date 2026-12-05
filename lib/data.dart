@@ -1,6 +1,8 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
+import 'categories.dart';
+
 final _db = FirebaseFirestore.instance;
 User get me => FirebaseAuth.instance.currentUser!;
 String get myEmail => (me.email ?? '').toLowerCase();
@@ -21,6 +23,10 @@ class Group {
   final String createdBy;
   final String currency;
 
+  /// Espacio de finanzas personales: solo lo ve su dueño.
+  final bool personal;
+  final List<Category> customCategories;
+
   Group.fromDoc(DocumentSnapshot<Map<String, dynamic>> d)
       : id = d.id,
         name = d.data()?['name'] ?? '',
@@ -28,6 +34,11 @@ class Group {
         invites = List<String>.from(d.data()?['invites'] ?? const []),
         createdBy = d.data()?['createdBy'] ?? '',
         currency = d.data()?['currency'] ?? 'CLP',
+        personal = d.data()?['personal'] == true,
+        customCategories = [
+          for (final m in List.from(d.data()?['customCategories'] ?? const []))
+            customCategory(Map<String, dynamic>.from(m as Map)),
+        ],
         info = {
           for (final e in Map<String, dynamic>.from(
                   d.data()?['memberInfo'] ?? const {})
@@ -55,7 +66,7 @@ class Expense {
   final Map<String, double> percents;
   final String category;
   final DateTime date;
-  final String type; // expense | payment
+  final String type; // expense | payment | income
   final Map<String, dynamic> raw;
 
   Expense.fromDoc(DocumentSnapshot<Map<String, dynamic>> d)
@@ -74,6 +85,9 @@ class Expense {
         date = (d.data()!['date'] as Timestamp?)?.toDate() ?? DateTime.now();
 
   bool get isPersonal => splits.length == 1 && splits.containsKey(paidBy);
+  bool get isIncome => type == 'income';
+  bool get isPayment => type == 'payment';
+  bool get isExpense => type == 'expense';
 }
 
 class Repo {
@@ -123,6 +137,40 @@ class Repo {
       'createdAt': FieldValue.serverTimestamp(),
     });
     return ref.id;
+  }
+
+  /// Crea el espacio de finanzas personales del usuario (solo él es miembro).
+  static String createPersonal({String name = 'Mis finanzas'}) {
+    final ref = groups.doc();
+    ref.set({
+      'name': name,
+      'personal': true,
+      'members': [me.uid],
+      'memberInfo': {me.uid: _myInfo()},
+      'invites': <String>[],
+      'createdBy': me.uid,
+      'currency': 'CLP',
+      'createdAt': FieldValue.serverTimestamp(),
+    });
+    return ref.id;
+  }
+
+  static String addCategory(String gid, String name, String icon) {
+    final id = 'c_${DateTime.now().millisecondsSinceEpoch}';
+    groups.doc(gid).update({
+      'customCategories': FieldValue.arrayUnion([
+        {'id': id, 'name': name, 'icon': icon}
+      ]),
+    });
+    return id;
+  }
+
+  static void removeCategory(String gid, Category c) {
+    groups.doc(gid).update({
+      'customCategories': FieldValue.arrayRemove([
+        {'id': c.id, 'name': c.name, 'icon': c.iconKey}
+      ]),
+    });
   }
 
   static Future<void> acceptInvite(Group g) => groups.doc(g.id).update({
