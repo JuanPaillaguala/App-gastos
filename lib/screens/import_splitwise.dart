@@ -169,9 +169,9 @@ class _ImportSplitwiseScreenState extends State<ImportSplitwiseScreen> {
         trailing: TextButton(onPressed: _pick, child: const Text('Cambiar')),
       ),
       if (currencies.any((c) => c.toUpperCase() != 'CLP'))
-        Text('Ojo: el archivo tiene monedas ${currencies.join(', ')}. '
-            'Se importan los montos tal cual, como pesos.',
-            style: TextStyle(color: theme.colorScheme.error)),
+        Text('El archivo dice moneda ${currencies.join(', ')}. '
+            'Los montos se importan tal cual, como pesos chilenos.',
+            style: theme.textTheme.bodySmall),
       const SizedBox(height: 8),
       Text('¿Quién es quién?', style: theme.textTheme.titleMedium),
       for (final p in f.people)

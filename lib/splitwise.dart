@@ -47,7 +47,10 @@ List<List<String>> parseCsv(String text) {
 }
 
 /// Convierte "12000.00", "-3.500,50" o "12000" a pesos enteros.
-int? parseAmount(String s) {
+int? parseAmount(String s) => parseCents(s) == null ? null : (parseCents(s)! / 100).round();
+
+/// Igual que [parseAmount] pero en centavos (sin perder decimales).
+int? parseCents(String s) {
   var t = s.trim().replaceAll(RegExp(r'[^0-9,.\-]'), '');
   if (t.isEmpty) return null;
   final lastDot = t.lastIndexOf('.');
@@ -59,7 +62,7 @@ int? parseAmount(String s) {
     t = t.replaceAll(',', '');
   }
   final v = double.tryParse(t);
-  return v?.round();
+  return v == null ? null : (v * 100).round();
 }
 
 class SwRow {
@@ -98,6 +101,7 @@ SwFile parseSplitwise(String text) {
   final rows = <SwRow>[];
   var skipped = 0;
   final seen = <String, int>{};
+  final cum = <String, int>{};
   for (final r in all.skip(1)) {
     final date = DateTime.tryParse(r.isNotEmpty ? r[0].trim() : '');
     final cost = r.length > 3 ? parseAmount(r[3]) : null;
@@ -105,10 +109,15 @@ SwFile parseSplitwise(String text) {
       skipped++; // fila de total o vacía
       continue;
     }
+    // Los netos traen centavos (ej: 1287.50). Se redondean de forma
+    // acumulada por persona para que el saldo total quede exacto.
     final nets = <String, int>{};
     for (var i = 0; i < people.length; i++) {
-      final v = 5 + i < r.length ? parseAmount(r[5 + i]) ?? 0 : 0;
-      nets[people[i]] = v;
+      final c = 5 + i < r.length ? parseCents(r[5 + i]) ?? 0 : 0;
+      final p = people[i];
+      final before = ((cum[p] ?? 0) / 100).round();
+      cum[p] = (cum[p] ?? 0) + c;
+      nets[p] = (cum[p]! / 100).round() - before;
     }
     // Filas idénticas (ej: dos cafés iguales el mismo día) se distinguen
     // por el número de aparición.
@@ -212,7 +221,7 @@ List<Converted> convertRow(
 String mapCategory(String sw) {
   final c = sw.toLowerCase();
   bool has(List<String> ws) => ws.any(c.contains);
-  if (has(['grocer', 'comestible', 'supermerc', 'víveres', 'viveres'])) {
+  if (has(['grocer', 'alimento', 'comestible', 'supermerc', 'víveres', 'viveres'])) {
     return 'supermercado';
   }
   if (has(['dining', 'food', 'liquor', 'restaur', 'comida', 'cenar', 'licor'])) {
@@ -224,7 +233,7 @@ String mapCategory(String sw) {
     return 'casa';
   }
   if (has(['electric', 'heat', 'water', 'internet', 'tv', 'phone', 'utilit',
-    'trash', 'electricidad', 'calefacci', 'agua', 'teléfono', 'telefono',
+    'trash', 'utilidades', 'electricidad', 'calefacci', 'agua', 'teléfono', 'telefono',
     'basura', 'servicios'])) {
     return 'cuentas';
   }
