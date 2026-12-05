@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "710586065667",
+    "project_id": "app-gastos-4b280",
+    "storage_bucket": "app-gastos-4b280.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:710586065667:android:d8d2f4b675b3f49e043f36",
+        "android_client_info": {
+          "package_name": "cl.appgastos.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "710586065667-p91e03eggfh3sruuqeju3lfaugi4dont.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "cl.appgastos.app",
+            "certificate_hash": "399a5661353ce52a932b0c8ffba055f791e221e7"
+          }
+        },
+        {
+          "client_id": "710586065667-pn7tfthccpaob7j6q820u0l2t69tul2f.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAXncY8aUdXwgmByzByvm1upWQdnKOB2xU"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "710586065667-pn7tfthccpaob7j6q820u0l2t69tul2f.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

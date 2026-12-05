@@ -23,19 +23,16 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Configuración Firebase y llave de firma (desde secrets)
+      - name: Llave de firma (desde secrets)
         env:
-          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEY_PROPERTIES: ${{ secrets.KEY_PROPERTIES }}
         run: |
-          if [ -z "$GOOGLE_SERVICES_JSON" ]; then echo "::error::Falta el secret GOOGLE_SERVICES_JSON"; exit 1; fi
-          echo "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
           if [ -n "$KEYSTORE_BASE64" ]; then
             echo "$KEYSTORE_BASE64" | base64 -d > android/app/release.jks
             echo "$KEY_PROPERTIES" > android/key.properties
           else
-            echo "::warning::Sin llave de firma: se firma con llave de depuración"
+            echo "::error::Faltan los secrets KEYSTORE_BASE64 y KEY_PROPERTIES"; exit 1
           fi
 
       - run: flutter pub get
