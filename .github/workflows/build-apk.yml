@@ -61,7 +61,7 @@ jobs:
           make_latest: true
 
   # Publica la web (app-gastos-4b280.web.app) con la misma versión, y deja ahí
-  # la última APK (gastos.apk) y su número (apk.json) para "Buscar actualización".
+  # el número y enlace de la última APK (apk.json) para "Buscar actualización".
   web:
     needs: build
     runs-on: ubuntu-latest
@@ -93,17 +93,14 @@ jobs:
       - if: steps.check.outputs.ok == 'true'
         run: flutter build web --release --build-number=${{ github.run_number }}
 
-      - uses: actions/download-artifact@v5
-        if: steps.check.outputs.ok == 'true'
-        with:
-          name: gastos-apk-${{ github.run_number }}
-          path: apk
-
-      - name: Agregar la APK a la web
+      # Firebase gratis no permite subir APKs a la web, así que la APK se descarga
+      # desde GitHub Releases; aquí solo va el número y el enlace.
+      - name: Número de la última APK
         if: steps.check.outputs.ok == 'true'
         run: |
-          cp apk/gastos-${{ github.run_number }}.apk build/web/gastos.apk
-          echo '{"build": ${{ github.run_number }}}' > build/web/apk.json
+          N=${{ github.run_number }}
+          echo "{\"build\": $N, \"url\": \"https://github.com/${{ github.repository }}/releases/download/build-$N/gastos-$N.apk\"}" > build/web/apk.json
+          cat build/web/apk.json
 
       # La clave se limpia por si al pegarla los "\n" quedaron como saltos de línea reales.
       - name: Publicar en Firebase Hosting
