@@ -1,10 +1,12 @@
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../data.dart';
+import '../updates.dart';
 import '../excel_io.dart';
 import '../format.dart';
 import '../group_style.dart';
@@ -15,7 +17,6 @@ import 'charts.dart';
 import 'group.dart';
 import 'login.dart';
 
-const releasesUrl = 'https://github.com/JuanPaillaguala/App-gastos/releases/latest';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -55,7 +56,9 @@ class _HomeScreenState extends State<HomeScreen> {
         if (mounted) setState(() => _version = 'web ${info.version} (${info.buildNumber})');
         return;
       }
-      final latest = await Repo.checkLatestBuild(mine);
+      final fromDb = await Repo.checkLatestBuild(mine);
+      final fromWeb = await fetchLatestApkBuild();
+      final latest = [fromDb, fromWeb ?? 0].reduce((a, b) => a > b ? a : b);
       if (mounted) {
         setState(() {
           _myBuild = mine;
@@ -64,6 +67,42 @@ class _HomeScreenState extends State<HomeScreen> {
         });
       }
     } catch (_) {}
+  }
+
+  /// "Buscar actualización": revisa la última APK publicada y ofrece bajarla.
+  Future<void> _checkNow() async {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.showSnackBar(const SnackBar(content: Text('Buscando actualización...')));
+    final latest = await fetchLatestApkBuild();
+    if (!mounted) return;
+    messenger.hideCurrentSnackBar();
+    final mine = _myBuild ?? 0;
+    if (latest == null) {
+      messenger.showSnackBar(const SnackBar(
+          content: Text('No se pudo revisar. Revisa tu conexión e intenta de nuevo.')));
+      return;
+    }
+    setState(() => _latestBuild = latest);
+    if (latest <= mine) {
+      messenger.showSnackBar(SnackBar(
+          content: Text('Ya tienes la versión más reciente (versión $mine).')));
+      return;
+    }
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        icon: const Icon(Icons.system_update),
+        title: const Text('Hay una versión nueva'),
+        content: Text('Tienes la versión $mine y está disponible la $latest.\n\n'
+            'Se descargará el archivo; ábrelo y toca "Instalar" o "Actualizar". '
+            'Tus datos no se pierden.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Después')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Descargar')),
+        ],
+      ),
+    );
+    if (go == true) openReleases();
   }
 
   /// La primera vez, cada persona elige su color.
@@ -107,7 +146,7 @@ class _HomeScreenState extends State<HomeScreen> {
           groups == null
               ? const Center(child: CircularProgressIndicator())
               : ChartsScreen(groups: groups),
-          _AccountTab(groups: groups, version: _version, update: update),
+          _AccountTab(groups: groups, version: _version, update: update, onCheck: _checkNow),
         ];
         return Scaffold(
           body: IndexedStack(index: _tab, children: pages),
@@ -153,14 +192,20 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
+/// Abre la descarga de la última APK (Android la ofrece instalar encima).
 Future<void> openReleases() =>
-    launchUrl(Uri.parse(releasesUrl), mode: LaunchMode.externalApplication);
+    launchUrl(Uri.parse(apkUrl), mode: LaunchMode.externalApplication);
+
+Future<void> openWebApp() =>
+    launchUrl(Uri.parse(webAppUrl), mode: LaunchMode.externalApplication);
 
 class _AccountTab extends StatelessWidget {
   final List<Group>? groups;
   final String version;
   final bool update;
-  const _AccountTab({required this.groups, required this.version, required this.update});
+  final VoidCallback onCheck;
+  const _AccountTab(
+      {required this.groups, required this.version, required this.update, required this.onCheck});
 
   @override
   Widget build(BuildContext context) {
@@ -202,12 +247,36 @@ class _AccountTab extends StatelessWidget {
                   }
                 },
         ),
-        ListTile(
-          leading: Badge(isLabelVisible: update, child: const Icon(Icons.system_update)),
-          title: Text(update ? 'Hay una versión nueva' : 'Versión de la app'),
-          subtitle: Text(update ? 'Toca para descargarla' : version),
-          onTap: openReleases,
-        ),
+        if (kIsWeb)
+          ListTile(
+            leading: const Icon(Icons.android),
+            title: const Text('Descargar app para Android'),
+            subtitle: Text('Versión web $version'),
+            onTap: openReleases,
+          )
+        else ...[
+          ListTile(
+            leading: Badge(isLabelVisible: update, child: const Icon(Icons.system_update)),
+            title: Text(update ? 'Hay una versión nueva' : 'Buscar actualización'),
+            subtitle: Text(update ? 'Toca para descargarla' : 'Tienes la versión $version'),
+            onTap: update ? openReleases : onCheck,
+          ),
+          ListTile(
+            leading: const Icon(Icons.computer),
+            title: const Text('Usar en el PC'),
+            subtitle: const Text('app-gastos-4b280.web.app'),
+            onTap: openWebApp,
+            trailing: IconButton(
+              tooltip: 'Copiar enlace',
+              icon: const Icon(Icons.copy),
+              onPressed: () {
+                Clipboard.setData(const ClipboardData(text: webAppUrl));
+                ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Enlace copiado')));
+              },
+            ),
+          ),
+        ],
         ListTile(
           leading: const Icon(Icons.logout),
           title: const Text('Cerrar sesión'),
