@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter_localizations/flutter_localizations.dart'
@@ -92,10 +93,59 @@ class AuthGate extends StatelessWidget {
         if (snap.connectionState == ConnectionState.waiting) {
           return const Scaffold(body: Center(child: CircularProgressIndicator()));
         }
-        if (snap.data == null) return const LoginScreen();
-        Repo.saveProfile().ignore();
-        return const HomeScreen();
+        final user = snap.data;
+        if (user == null) return const LoginScreen();
+        return _AccessCheck(key: ValueKey(user.uid), user: user);
       },
     );
   }
+}
+
+/// Revisa que la cuenta esté autorizada. Las reglas de Firestore solo dejan
+/// leer config/app a los correos permitidos, así que si la base de datos
+/// responde "sin permiso" se cierra la sesión. (La lista de correos no va en
+/// la app: solo está en las reglas.)
+class _AccessCheck extends StatefulWidget {
+  final User user;
+  const _AccessCheck({super.key, required this.user});
+
+  @override
+  State<_AccessCheck> createState() => _AccessCheckState();
+}
+
+class _AccessCheckState extends State<_AccessCheck> {
+  bool _ok = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _check();
+  }
+
+  Future<void> _check() async {
+    try {
+      await FirebaseFirestore.instance
+          .doc('config/app')
+          .get(const GetOptions(source: Source.server))
+          .timeout(const Duration(seconds: 8));
+    } on FirebaseException catch (e) {
+      if (e.code == 'permission-denied') {
+        loginNotice.value =
+            'La cuenta ${widget.user.email ?? ''} no tiene acceso a App Gastos.';
+        await signOut();
+        return;
+      }
+      // Sin conexión u otro error: se sigue (las reglas igual protegen).
+    } catch (_) {
+      // Tiempo agotado: se sigue.
+    }
+    if (!mounted) return;
+    Repo.saveProfile().ignore();
+    setState(() => _ok = true);
+  }
+
+  @override
+  Widget build(BuildContext context) => _ok
+      ? const HomeScreen()
+      : const Scaffold(body: Center(child: CircularProgressIndicator()));
 }

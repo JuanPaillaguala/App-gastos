@@ -5,6 +5,9 @@ import 'package:material_ui/material_ui.dart';
 
 bool _initialized = false;
 
+/// Mensaje para mostrar en la pantalla de inicio (ej: cuenta sin acceso).
+final loginNotice = ValueNotifier<String?>(null);
+
 Future<void> _ensureInit() async {
   if (_initialized) return;
   await GoogleSignIn.instance.initialize();
@@ -46,6 +49,7 @@ class _LoginScreenState extends State<LoginScreen> {
   String? _error;
 
   Future<void> _login() async {
+    loginNotice.value = null;
     setState(() {
       _busy = true;
       _error = null;
@@ -97,6 +101,31 @@ class _LoginScreenState extends State<LoginScreen> {
                         child: CircularProgressIndicator(strokeWidth: 2))
                     : const Icon(Icons.login),
                 label: const Text('Entrar con Google'),
+              ),
+              ValueListenableBuilder<String?>(
+                valueListenable: loginNotice,
+                builder: (context, msg, _) => msg == null
+                    ? const SizedBox.shrink()
+                    : Padding(
+                        padding: const EdgeInsets.only(top: 16),
+                        child: Card(
+                          color: theme.colorScheme.errorContainer,
+                          child: Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: Column(children: [
+                              Icon(Icons.block, color: theme.colorScheme.onErrorContainer),
+                              const SizedBox(height: 8),
+                              Text('Acceso no autorizado',
+                                  style: theme.textTheme.titleMedium?.copyWith(
+                                      color: theme.colorScheme.onErrorContainer)),
+                              const SizedBox(height: 4),
+                              Text('$msg\nEntra con una cuenta autorizada.',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(color: theme.colorScheme.onErrorContainer)),
+                            ]),
+                          ),
+                        ),
+                      ),
               ),
               if (_error != null) ...[
                 const SizedBox(height: 16),
