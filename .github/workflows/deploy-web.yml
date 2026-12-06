@@ -39,10 +39,13 @@ jobs:
       - if: steps.check.outputs.ok == 'true'
         run: flutter build web --release --build-number=${{ github.run_number }}
 
-      - uses: FirebaseExtended/action-hosting-deploy@v0
+      # La clave se limpia por si al pegarla los "\n" quedaron como saltos de línea reales.
+      - name: Publicar en Firebase Hosting
         if: steps.check.outputs.ok == 'true'
-        with:
-          repoToken: ${{ secrets.GITHUB_TOKEN }}
-          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-          projectId: app-gastos-4b280
-          channelId: live
+        env:
+          SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          printf '%s' "$SA" | python3 -c 'import json,sys; json.dump(json.loads(sys.stdin.read(), strict=False), open(sys.argv[1], "w"))' "$RUNNER_TEMP/sa.json"
+          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/sa.json"
+          npx --yes firebase-tools@latest deploy --only hosting --project app-gastos-4b280 --non-interactive
+          rm -f "$RUNNER_TEMP/sa.json"
