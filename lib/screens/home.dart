@@ -1,10 +1,13 @@
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../bank.dart';
 import '../data.dart';
 import '../updates.dart';
 import '../excel_io.dart';
@@ -13,6 +16,7 @@ import '../group_style.dart';
 import '../stats.dart';
 import '../theme.dart';
 import 'activity.dart';
+import 'bank_screen.dart';
 import 'charts.dart';
 import 'group.dart';
 import 'login.dart';
@@ -24,7 +28,7 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   int _tab = 0;
   late final Stream<List<Group>> _groups = Repo.myGroups();
   final _hub = ActivityHub();
@@ -32,6 +36,7 @@ class _HomeScreenState extends State<HomeScreen> {
   int? _myBuild;
   int? _latestBuild;
   String _version = '';
+  StreamSubscription<void>? _bankSub;
 
   @override
   void initState() {
@@ -39,12 +44,38 @@ class _HomeScreenState extends State<HomeScreen> {
     Repo.saveProfile().ignore(); // una vez por sesión
     _maybeAskTheme();
     _checkVersion();
+    _initBank();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _bankSub?.cancel();
     _hub.dispose();
     super.dispose();
+  }
+
+  /// Avisos del banco: al tocar la notificación se abre la bandeja de pendientes.
+  Future<void> _initBank() async {
+    if (!Bank.supported) return;
+    WidgetsBinding.instance.addObserver(this);
+    Bank.init();
+    _bankSub = Bank.openRequests.stream.listen((_) => _openPending());
+    if (await Bank.takeOpenRequest()) _openPending();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) Bank.refresh();
+  }
+
+  bool _pendingOpen = false;
+  Future<void> _openPending() async {
+    if (_pendingOpen || !mounted) return;
+    _pendingOpen = true;
+    await Navigator.push(
+        context, MaterialPageRoute(builder: (_) => const BankPendingScreen()));
+    _pendingOpen = false;
   }
 
   Future<void> _checkVersion() async {
@@ -151,9 +182,10 @@ class _HomeScreenState extends State<HomeScreen> {
         return Scaffold(
           body: IndexedStack(index: _tab, children: pages),
           bottomNavigationBar: ListenableBuilder(
-            listenable: _hub,
+            listenable: Listenable.merge([_hub, Bank.pending]),
             builder: (context, _) {
               final unread = _hub.unread;
+              final bank = Bank.pending.value.length;
               return NavigationBar(
                 selectedIndex: _tab,
                 onDestinationSelected: (i) {
@@ -164,8 +196,13 @@ class _HomeScreenState extends State<HomeScreen> {
                   }
                 },
                 destinations: [
-                  const NavigationDestination(
-                      icon: Icon(Icons.groups_outlined), selectedIcon: Icon(Icons.groups), label: 'Grupos'),
+                  NavigationDestination(
+                      icon: Badge(
+                          isLabelVisible: bank > 0,
+                          label: Text('$bank'),
+                          child: const Icon(Icons.groups_outlined)),
+                      selectedIcon: const Icon(Icons.groups),
+                      label: 'Grupos'),
                   NavigationDestination(
                     icon: Badge(
                       isLabelVisible: unread > 0,
@@ -230,6 +267,14 @@ class _AccountTab extends StatelessWidget {
           onTap: () => Navigator.push(context,
               MaterialPageRoute(builder: (_) => const AppearanceScreen())),
         ),
+        if (Bank.supported)
+          ListTile(
+            leading: const Icon(Icons.credit_card),
+            title: const Text('Leer avisos del banco'),
+            subtitle: const Text('Compras con CMR quedan como gastos pendientes'),
+            onTap: () => Navigator.push(context,
+                MaterialPageRoute(builder: (_) => const BankSettingsScreen())),
+          ),
         ListTile(
           leading: const Icon(Icons.save_alt),
           title: const Text('Descargar todo en Excel'),
@@ -320,6 +365,7 @@ class _GroupsTab extends StatelessWidget {
                 onTap: openReleases,
               ),
             ),
+          const _BankBanner(),
           const _Invites(),
           if (error != null)
             Padding(
@@ -453,6 +499,38 @@ class _GroupsTab extends StatelessWidget {
             MaterialPageRoute(builder: (_) => GroupScreen(groupId: id)));
       }
     }
+  }
+}
+
+/// Aviso arriba en el inicio cuando hay compras del banco por confirmar.
+class _BankBanner extends StatelessWidget {
+  const _BankBanner();
+
+  @override
+  Widget build(BuildContext context) {
+    if (!Bank.supported) return const SizedBox.shrink();
+    return ValueListenableBuilder<List<BankItem>>(
+      valueListenable: Bank.pending,
+      builder: (context, items, _) {
+        if (items.isEmpty) return const SizedBox.shrink();
+        final total = items.fold<int>(0, (s, i) => s + i.amount);
+        final n = items.length;
+        return Card(
+          margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+          color: Theme.of(context).colorScheme.secondaryContainer,
+          child: ListTile(
+            leading: Badge(label: Text('$n'), child: const Icon(Icons.credit_card)),
+            title: Text(n == 1
+                ? '1 gasto pendiente del banco'
+                : '$n gastos pendientes del banco'),
+            subtitle: Text('${money(total)} por confirmar · toca para revisarlos'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.push(context,
+                MaterialPageRoute(builder: (_) => const BankPendingScreen())),
+          ),
+        );
+      },
+    );
   }
 }
 

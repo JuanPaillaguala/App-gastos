@@ -12,10 +12,21 @@ import 'category_picker.dart';
 
 enum SplitMode { equal, percent, exact }
 
+/// Datos para empezar un gasto nuevo (por ejemplo, desde un aviso del banco).
+class ExpensePrefill {
+  final String description;
+  final int amount;
+  final DateTime date;
+  final String notes;
+  const ExpensePrefill(
+      {required this.description, required this.amount, required this.date, this.notes = ''});
+}
+
 class ExpenseFormScreen extends StatefulWidget {
   final Group group;
   final Expense? expense;
-  const ExpenseFormScreen({super.key, required this.group, this.expense});
+  final ExpensePrefill? prefill;
+  const ExpenseFormScreen({super.key, required this.group, this.expense, this.prefill});
 
   @override
   State<ExpenseFormScreen> createState() => _ExpenseFormScreenState();
@@ -81,6 +92,13 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
       _paidBy = me.uid;
       _included = people.toSet();
       _setEqualPercents();
+      final p = widget.prefill;
+      if (p != null) {
+        _date = p.date;
+        _amount.text = thousands(p.amount);
+        _notes.text = p.notes;
+        _desc.text = p.description; // dispara la sugerencia de categoría
+      }
     } else {
       _income = e.isIncome;
       _desc.text = e.description;
@@ -204,7 +222,13 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
       // Este mes ya quedó creado; desde el próximo se crea solo.
       Repo.saveRecurring(g.id, null, template, _date.day, startMonth: monthKey(_date));
     }
-    Navigator.pop(context);
+    // Gasto nuevo: devuelve true (lo usa la bandeja de pendientes del banco).
+    // Al editar no se devuelve nada (la lista espera el gasto borrado o null).
+    if (widget.expense == null) {
+      Navigator.pop(context, true);
+    } else {
+      Navigator.pop(context);
+    }
   }
 
   Future<void> _delete() async {
