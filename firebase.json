@@ -5,6 +5,13 @@
       "firebase.json",
       "**/.*"
     ],
+    "redirects": [
+      {
+        "source": "/gastos.apk",
+        "destination": "https://github.com/JuanPaillaguala/App-gastos/releases/latest/download/gastos.apk",
+        "type": 302
+      }
+    ],
     "rewrites": [
       {
         "source": "**",
