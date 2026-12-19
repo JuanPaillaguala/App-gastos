@@ -115,5 +115,5 @@ jobs:
         run: |
           printf '%s' "$SA" | python3 -c 'import json,sys; json.dump(json.loads(sys.stdin.read(), strict=False), open(sys.argv[1], "w"))' "$RUNNER_TEMP/sa.json"
           export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/sa.json"
-          npx --yes firebase-tools@latest deploy --only hosting --project app-gastos-4b280 --non-interactive
+          npx --yes firebase-tools@15.39.0 deploy --only hosting --project app-gastos-4b280 --non-interactive
           rm -f "$RUNNER_TEMP/sa.json"
